@@ -110,9 +110,11 @@ class Drum:
     seconds: float              # length to -46 dB
 
 
-def sample_melodic(m: dict, render_note: Renderer, hold: float) -> Melodic:
+def sample_melodic(m: dict, render_note: Renderer, hold: float, f0: float | None = None) -> Melodic:
+    """`f0`: the pitch to look for the loop period at (default the key's); a part of a timbre
+    may sound elsewhere (an MT-32 partial's coarse and fine pitch, msbank.py)."""
     x = render_note(program=m["program"], key=m["key"], hold=hold)
-    f0 = 440 * 2 ** ((m["key"] - 69) / 12)
+    f0 = f0 or 440 * 2 ** ((m["key"] - 69) / 12)
     a = onset(x)
     off = a + int(hold * SR)                # smf2wav drops leading silence: the note starts at a
     env = rms_envelope(x)
@@ -132,9 +134,9 @@ def sample_melodic(m: dict, render_note: Renderer, hold: float) -> Melodic:
         m, Wave(f"{m['name']} A", to_doc(attack, peak)),
         Wave(f"~{m['name']} L", to_doc(cycle * attack_rms / cycle_rms, peak)),
         rate=nbytes / ((end - a) / SR),
-        # the loop holds one MT-32 period = f0*period/SR nominal cycles, so it plays at the
-        # MT-32's own pitch, matching the attack sample
-        loop_cycles=f0 * period / SR,
+        # the loop holds one MT-32 period = key_f0*period/SR nominal cycles, so it plays at
+        # the MT-32's own pitch, matching the attack sample
+        loop_cycles=440 * 2 ** ((m["key"] - 69) / 12) * period / SR,
         env=fit_envelope(env, a, off), loudness=float(np.max(env[a:off])), period=period)
 
 

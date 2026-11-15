@@ -296,6 +296,74 @@ Measured in GSSquared by playing `/synthLAB/Tune/TUNE.SEQ` and sampling the Enso
 - **Kit key layout:** a wave is only in tune where its tuning fits octaves 0–6. Higher keys need faster playback, so slow, small waves need low keys: `max key = 69 + 12 × (log2(rate/B0) − (size − res) + 4)`. Zones are laid out in order of that limit, which puts the drums on keys 0–23.
 - **Budget (first build):** 237 of 238 pages (pages $00–$01 metronome, 16 reserved). Melodic ≈ 34 KB, drums ≈ 26 KB, plus one silence page used by the muted Generator-2 oscillators.
 
+## Stock instruments: how they use the 4 oscillators [DATA] (2026-11-13)
+Decoded from every named instrument in the 5 stock banks (`vendor/synthlab/*.BNK`, wave names from the matching `.WAV` tables). **Every instrument uses all four oscillators**; none leaves Generator 2 silent. The recipes:
+- **Attack, then a detuned chorus body** (Synth Lead, Trombones, Hammond, Slap Bass, Chiff Flute): Gen 1 OscConfig 3 (4–8 KB attack, then a 512 B loop); Gen 2 OscConfig 0 with the loop on both oscillators, fine-tuned +2 to +8 /64 semitone (3–12 cents) apart. Gen 2's attack is often slower (rate 21 vs 31), so the chorus fades in behind the attack.
+- **The same sound twice, slightly detuned** (Pan Flute, Trumpet, A Bass, E. Piano, Guitar, Flute): Gen 2 repeats Gen 1 at +2 to +8 /64.
+- **Two sounds with their own envelopes:** Glass (a decaying bell on Gen 1, a slowly swelling organ on Gen 2, attack rate 14), Brass (Gen 2 swells 68/22 → 108/28), Orchestra (strings + bassoon), E. Piano swell (adds an organ wave).
+- **Octave layers:** Pipes (Gen 2 an octave up), Steel Piano, Accordian.
+- **Chorus inside one generator:** Voice, Analog Str, Clarinet, Accordian: OscConfig 0, A and B on the same small wave with B detuned.
+- **Multi-sampling on Gen 1:** Piano 7 zones (8 KB attacks), Bassoon 7, Voice 6, Clarinet 4. Gen 2 mostly has a two-zone template (TopKey 89, then 127), often with a leftover filler wave (Kick, Hpsd, Pan) in the top zone.
+- **Drum kits:** A and B play the same sample, detuned or at different volumes; Gen 2 layers the kick and snare zones.
+- Release 1 rates are 9–22; Velocity Gain is 0 everywhere except Pipes (3).
+
+This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, each with its own pitch and envelope). Plan: `plans/midisynth-port.md`.
+
+## Estimated: voice stealing at more than 7 voices (2026-11-13)
+`midisynth_voices.report` with `VOICES` set to 7, 10 and 14 (mt32 profile, MI1 bank), share of song time needing more voices: MI160 44% / 15% / 1%; MI150–152 22–25% / 4% / 0%; every other song ≤ 21% / ≤ 4% / 0%. Stock MIDI Synth can't exceed 7 (4 oscillators per voice, fixed in Tool035); 14 would need 2-oscillator voices, i.e. a patched tool (`plans/midisynth-port.md`, phase 4).
+
+## MSPLAY: a disk that boots straight into a MIDI Synth player (2026-11-13)
+`just msdisk` builds `build/<game>/disks/<prefix>.MS.PO` (4 MB now); `just emu-ms` boots it. Source: `src/iigs/msplay/msplay.s` (Merlin32, `just fetch-merlin32`, `just msplay`).
+- **Start-up:** GS/OS launches `*:System:Start` (an S16 file) after start-up; System 6.0.4's own `Start` is its launcher. MSPLAY is put there, so no Finder loads. It reaches its song list in under 4 s on BazFast at 7 MHz.
+- **The least of System 6.0.4 that runs MIDI Synth,** found by bisecting in GSSquared:
+  - ProDOS, `Start.GS.OS`, `GS.OS`, `GS.OS.Dev`, `Error.Msg`;
+  - `FSTs/Pro.FST`, `FSTs/Char.FST`;
+  - `Drivers/AppleDisk3.5`, `Drivers/Console.Driver`;
+  - `System.Setup/Tool.Setup`, `Resource.Mgr`, `TS2`, `TS3`;
+  - `Tools/Tool035` (from the synthLAB disk).
+- **What each missing piece does:**
+
+  | left out | GS/OS stops with |
+  |---|---|
+  | `AppleDisk3.5` | "Apple Disk 3.5 requires AppleDisk3.5 driver" |
+  | `Tool.Setup` | error $0044 loading TOOL.SETUP |
+  | `Resource.Mgr` | error $0046 |
+  | `TS2` | "Could not load setup file: TS2" |
+  | `Console.Driver` | error $0010 "while trying to run the next application" |
+  | `Char.FST` | GS/OS System Error $0064 at $00D85F |
+
+  Not needed: the Finder, `Desk.Accs`, `CDevs`, `Fonts`, `Sys.Resources`, P8, the 5.25 driver, and the other RAM tools.
+- **The player** starts the Tool Locator, Memory, Misc and Sound tools, then `LoadOneTool(35)`, `MSStartUp`, and plays as synthfile's `LoadAndPlay` does (above).
+  - It loads a sequence's bank and waves only when the sequence names a different bank, so a shared bank loads once and per-song banks load per song.
+  - The `EndSeq` call-back marks the end of a song. Songs that loop in the game play again from the start, as in the NTP builds.
+  - Its song list comes from `MSPLAY.IDX`, written by `msdisk` (`src/migs/msdisk.py`): folders, files, titles, lengths, loop flags.
+  - Keys: Up/Down choose, Return play, Space/Esc stop, Tab/Left/Right change folder, L turns looping off and on.
+- **Mailbox:** find "MSPLAYMB" in memory (gs2-debug `find_mem`, bank 3 in GSSquared). The words after it are cmd, arg, state, folder, song, seconds, error, plays and banks loaded.
+  - Commands: write arg, then cmd = 1 (play song arg of the current folder), 2 (stop), 3 (choose folder arg), or 4 (looping off/on = arg).
+  - State: 0 stopped, 1 playing, 2 loading, 3 error, $FFFF failed at start-up.
+- **Merlin32 pitfalls:**
+  - Operands `0,x` and `0,y` assemble as direct page. Write `!0,x` for absolute.
+  - The assembler tracks `mx` in source order, so a branch target that runs with 8-bit registers needs its own `mx %10` line.
+
+## Per-song banks (2026-11-13)
+`just msbanks` (`src/migs/msbank.py`) builds every `per_song` profile in the game's `midisynth.toml` into `build/<game>/seq/<profile>/` (MInnn.SEQ, .BNK, .WAV). These profiles go on the MS disk beside `MT32` and `Stock`.
+- **What a song's bank holds:** the song's sounds only, one slot per MT-32 program with no merges. Each is sampled at its median key in that song, capped at key 90: above that, even a 26 kHz attack needs a tuning below octave 0. The shared spec's drum entries are kept, cut to the keys the song plays.
+- **Size:** MI1's banks use 70–130 of 238 pages, against 237 for the shared bank.
+- **`Song` design:** the shared bank's instruments. Generator 1 plays the whole sound; generator 2 is silent.
+- **`Pairs` design:** all four oscillators.
+  - Generator 1 plays MT-32 partial pair 1-2, and generator 2 pair 3-4. Each pair is rendered alone, and gets its own attack, one-cycle loop, envelope and volume.
+  - A one-pair timbre splits into its two partials, unless they are ring-modulated.
+  - A part more than 30 dB below the loudest is left out.
+  - Each loop is tuned to its part's measured pitch, so partials the MT-32 detunes against each other beat on the IIGS too. Basis: docs/mt32-rom.md.
+  - In MI1, 42 instruments over the 16 songs use both generators.
+  - **`Best` design:** per instrument, whichever of `single` and `pairs` scores closer to Munt. The score is docsim2, mod weight 1 and live 0.2, as for NTP, over the sampled key and the song's quartile keys; each note is rendered offline by `src/migs/midisynth_render.py`, its level matched to Munt's.
+    - MI1 scores (2026-11-13, 62 instruments over 16 songs): pairs beats single by more than 0.25 dB in 18 and loses in 13; there are 15 ties (single-partial sounds). `best` averages 0.39 dB closer than `single`.
+    - Largest gains: Syn Brass4 −3.2 dB, Taiko −2.7, Elec Org 2 −2.6, Ice Rain −2.6, Str Sect 3 −1.5, Pipe Org 2 −1.2.
+    - Largest losses for pairs: Sax 1 +3.5 dB (a ring pair, plus a pair of two PCM partials 56 cents apart that one loop can't hold), Trombone 1 +2.9 in one song, BottleBlow +2.2, Marimba about +0.5 everywhere.
+    - These scores pick candidates; listening decides (docsim2 was checked against listening for NTP, not yet for MIDI Synth).
+    - MI153 on the DOC: generator 2's loop runs about 7 cents below generator 1's (freq 980 against 984); the ROM detunes the Pipe Org 2 pairs by 5 cents.
+  - **Seen on the DOC** (MI160, Elec Org 2): each voice runs four oscillators. Generator 1 plays its 2 KB attack, then its loop; generator 2 plays its own attack, then its loop an octave up. The measured interval is about 6 cents flatter than the partials' pitch fields give; not yet checked.
+
 ## Open questions
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.
 - Whether MIDI Synth honours `t_channel` from the file, or only synthLAB/synthfile apply it via `TrackToChan`. (Our files will put events on the right channels directly, so it doesn't matter.)

@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Per-song MIDI Synth banks: each song gets its own bank (16 slots, the whole 64 KB of DOC
+RAM) holding only the sounds it plays, one slot per MT-32 program, and its sequence is mapped
+to that bank. Writes build/<game>/seq/<profile>/MInnn.SEQ, MInnn.BNK, MInnn.WAV.
+
+Two instrument designs (`--design`), so they can be heard side by side:
+- `single`: as the shared MI1 bank (mt32bank.py): generator 1 plays the whole MT-32 sound
+  (attack once, then a one-cycle loop), generator 2 is silent.
+- `pairs`: uses all four oscillators the way the MT-32 builds the sound (docs/mt32-rom.md).
+  An MT-32 timbre is the sum of its two partial pairs (measured: rendered alone, the pairs add
+  up to the full render within -47 to -55 dB), and a MIDI Synth voice is the sum of its two
+  generators, each with its own envelope. So generator 1 plays pair 1-2 and generator 2 pair
+  3-4, each rendered alone through Munt (the other pair muted) and given its own attack,
+  loop, tuning and envelope. A timbre with one pair splits it into its two partials instead
+  (unless they are ring-modulated, which only works together). Each part's loop is tuned to
+  its own measured pitch, so partials the MT-32 detunes against each other (often +-5 cents)
+  beat on the IIGS too, from short loops.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import statistics
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import mido
+import numpy as np
+
+from . import games, mt32, mt32rom, sounds
+from . import midisynth_tuning as dt
+from .docram import SILENCE, Wave, allocate, ram_image
+from .mid2seq import BankMap, convert
+from .midisynth import INSTRUMENT_SIZE, INSTRUMENTS, Bank, Instrument, WaveBank, wavelist
+from .mt32bank import (FIRST_PAGE, GEN2_OFF, OSC_FREE, OSC_SWAP, Drum, Melodic, _volume, kit_instrument,
+                       sample_drum, sample_melodic)
+from .munt import SR, render
+from .ntpsong import read_notes
+
+KIT_SLOTS = (0, 9)
+PAD_S = 2.5                 # a part render is padded to hold + this
+QUIET_PART = 10 ** (-30 / 20)   # a part this far below the loudest is left out
+# The highest key a sample-mode attack can be sampled at: even at the DOC's rate it must play
+# at most 16x slower than B0 there (octave 0 is t = -4; midisynth_tuning.encode).
+MAX_SAMPLED_KEY = math.floor(69 + 12 * (math.log2(dt.DOC_RATE / dt.B0) + 4)) - 1
+DESIGNS = ("single", "pairs", "best")
+SCORE_HOLD, SCORE_SECONDS = 1.0, 2.0     # the scored note: held 1 s, heard for 2 s
+
+
+@dataclass
+class Part:
+    """One generator's sound: the MT-32 partials it plays (bit mask) and their sampling."""
+    mask: int
+    s: Melodic
+
+
+def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str) -> dict:
+    """A bank spec for one song: every program it plays in its own slot (its median key the
+    sampled one, the shared entry's settings kept), the shared drum entries it uses, and
+    defaults for anything else (sounds.complete)."""
+    programs, rhythm = sounds.played([(notes, chan_prog)])
+    slots = [s for s in range(INSTRUMENTS) if s not in KIT_SLOTS]
+    if len(programs) > len(slots):
+        raise ValueError(f"{len(programs)} programs > {len(slots)} melodic slots")
+    by_prog = {p: m for m in shared["melodic"] for p in m["covers"]}
+    melodic = []
+    for slot, (p, keys) in zip(slots, sorted(programs.items(), key=lambda kv: -len(kv[1]))):
+        base = dict(by_prog.get(p, {}))
+        ks = sorted(keys)
+        base.update(slot=slot, program=p, covers=[p], key=min(MAX_SAMPLED_KEY, int(statistics.median_low(keys))),
+                    score_keys=sorted({ks[len(ks) // 4], ks[3 * len(ks) // 4]}),
+                    name=mt32.MT32_PRESET_NAMES[p] if p < 128 else base.get("name", f"timbre {p}"))
+        melodic.append(base)
+    drums = []
+    for d in shared["drum"]:
+        used = [k for k in d["covers"] if k in rhythm]
+        if used:
+            drums.append({**d, "covers": used})
+    spec = {**shared, "bank": bank, "melodic": melodic, "drum": drums}
+    return sounds.complete(spec, [(notes, chan_prog)])
+
+
+def parts_of(t: mt32rom.Timbre) -> list[int]:
+    """Partial masks for the generators (design `pairs`): one per pair when there are two, else
+    the pair's two partials apart unless ring-modulated, else the one partial."""
+    pairs = t.pairs()
+    if len(pairs) == 2:
+        return [sum(1 << q.index for q in ps) for _, ps in pairs]
+    st, ps = pairs[0]
+    if len(ps) == 2 and mt32rom.PARTIAL_MIX[st - 1] in (0, 3):
+        return [1 << ps[0].index, 1 << ps[1].index]
+    return [sum(1 << q.index for q in ps)]
+
+
+def part_f0(t: mt32rom.Timbre, mask: int, key: int) -> float:
+    """The pitch a part sounds at: its lowest partial's key + coarse + fine."""
+    lo = min((q for q in t.partials if (mask >> q.index) & 1), key=lambda q: q.coarse * 100 + q.fine)
+    return 440 * 2 ** ((key - 69 + lo.coarse + lo.fine / 100) / 12)
+
+
+def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float) -> list[Part]:
+    if design == "single" or m["program"] >= 128:
+        return [Part(0xF, sample_melodic(m, render_note, hold))]
+    tb = ctrl.timbre_bytes(m["program"])
+    t = mt32rom.Timbre.unpack(tb)
+
+    def rn(program, key, hold, _tb):
+        # smf2wav drops trailing silence too: a part that dies early still gets its full length
+        x = render_note(program=0, key=key, hold=hold, timbre=_tb)
+        return np.pad(x, (0, max(0, int((hold + PAD_S) * SR) - len(x))))
+
+    out = []
+    for i, mask in enumerate(parts_of(t)):
+        part_tb = mt32rom.with_partials(tb, mask)
+        pm = {**m, "name": f"{m['name'][:12]} {i + 1}"}
+        out.append(Part(mask, sample_melodic(pm, lambda _tb=part_tb, **kw: rn(_tb=_tb, **kw), hold,
+                                             f0=part_f0(t, mask, m["key"]))))
+    loudest = max(p.s.loudness for p in out)
+    return [p for p in out if p.s.loudness >= loudest * QUIET_PART] or out
+
+
+def score_db(m: dict, parts: list[Part], render_note) -> float:
+    """docsim2 distance (dB, lower is closer) of the instrument against Munt, mean over the
+    sampled key and the song's quartile keys: each note rendered offline from a DOC RAM image
+    holding only this instrument (midisynth_render), its level matched to Munt's."""
+    from . import docsim2, midisynth_render
+    waves = [Wave("Silence", bytes([SILENCE]) * 256), *(w for p in parts for w in (p.s.attack, p.s.loop))]
+    pages = allocate(waves, FIRST_PAGE, 255)
+    ram = ram_image(waves, pages)
+    inst = instrument(m["name"], parts, pages, max(p.s.loudness for p in parts), (pages["Silence"], 0, 0, 4, 0, 0))
+    n, held = int(SCORE_SECONDS * docsim2.DOC_RATE), slice(0, int(SCORE_HOLD * docsim2.DOC_RATE))
+    out = []
+    for k in sorted({m["key"], *m.get("score_keys", [])}):
+        ref = docsim2.to_doc_rate(render_note(program=m["program"], key=k, hold=SCORE_HOLD), SR)
+        ref = np.pad(ref, (0, max(0, n - len(ref))))[:n]
+        got = midisynth_render.render_note(inst.raw, ram, k, SCORE_HOLD, SCORE_SECONDS)
+        gain = np.sqrt(np.mean(ref[held] ** 2) / max(float(np.mean(got[held] ** 2)), 1e-12))
+        d = docsim2.distance(docsim2.loudness_pattern(ref), docsim2.loudness_pattern(got * gain),
+                             mod_weight=1.0, live_weight=0.2)
+        out.append(docsim2.db(d))
+    return float(np.mean(out))
+
+
+def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
+                 log=print) -> list[Part]:
+    """The parts for a slot: the design's, or for `best` whichever of single and pairs scores
+    closer to Munt (score_db)."""
+    if design != "best":
+        return sample_parts(m, design, ctrl, render_note, hold)
+    single = sample_parts(m, "single", ctrl, render_note, hold)
+    pairs = sample_parts(m, "pairs", ctrl, render_note, hold)
+    if len(pairs) == 1 and pairs[0].mask == single[0].mask:
+        return single
+    a, b = score_db(m, single, render_note), score_db(m, pairs, render_note)
+    log(f"    {m['name']:<12} single {a:6.2f} dB, pairs {b:6.2f} dB -> {'pairs' if b < a else 'single'}")
+    return pairs if b < a else single
+
+
+def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: float, silence: tuple) -> Instrument:
+    gens = []
+    for p in parts:
+        s = p.s
+        vol = _volume(s.loudness, loudest)
+        ta = dt.encode(dt.tuning_for(s.rate, s.spec["key"], s.attack.size_code))
+        tl = dt.encode(dt.single_cycle_tuning(s.loop_cycles))
+        gens.append((s.env, [wavelist(127, OSC_SWAP, (pages[s.attack.name], s.attack.size_code, vol, *ta),
+                                      (pages[s.loop.name], 0, vol, *tl))]))
+    if len(gens) == 1:
+        gens.append((GEN2_OFF, [wavelist(127, OSC_FREE, silence, silence)]))
+    return Instrument.build(name, gens[0], gens[1])
+
+
+def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print):
+    """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
+    the instrument design chosen."""
+    render_note = lambda **kw: render(smf2wav, roms, cache, **kw)
+    hold = spec.get("hold_seconds", 2.0)
+    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log) for m in spec["melodic"]}
+    drum_list: list[Drum] = [sample_drum(d, render_note) for d in spec["drum"]]
+    kits: dict[int, list[Drum]] = {}
+    for z in drum_list:
+        kits.setdefault(z.spec["slot"], []).append(z)
+    silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
+    waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
+             *(z.wave for z in drum_list)]
+    reserve = spec.get("reserve_pages", 0)
+    pages = allocate(waves, FIRST_PAGE, 255 - reserve)
+    used = sum(w.pages for w in waves)
+    loudest = max([p.s.loudness for ps in melodic.values() for p in ps] + [z.loudness for z in drum_list])
+    silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
+    insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
+    programs: dict[int, int] = {}
+    drums: dict[int, list[int]] = {}
+    for m in spec["melodic"]:
+        insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence)
+        programs.update(dict.fromkeys(m["covers"], m["slot"]))
+        log(f"    slot {m['slot']:2d} {m['name']:<12} key {m['key']}: "
+            + ", ".join(f"gen {i + 1} partials {p.mask:04b} ({p.s.loudness:.3f})" for i, p in enumerate(melodic[m["slot"]])))
+    for slot, zones in kits.items():
+        insts[slot], _, _ = kit_instrument(slot, zones, pages, lambda z: _volume(z.loudness, loudest), silence, drums)
+    log(f"    DOC RAM: {used} pages of {256 - FIRST_PAGE - reserve}")
+    bank = Bank(f"{spec['bank']}.WAV", INSTRUMENTS, insts)
+    wb = WaveBank({pages[w.name]: (w.name[:15], w.size_code) for w in waves}, ram_image(waves, pages))
+    return bank, wb, programs, drums
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    games.add_argument(ap)
+    ap.add_argument("inputs", nargs="+", type=Path, help="the game's MT-32 MIDI files")
+    ap.add_argument("-o", "--out-dir", type=Path, required=True)
+    ap.add_argument("--design", choices=DESIGNS, default="single")
+    ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
+    ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
+    ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
+    ap.add_argument("--cache", type=Path, default=Path("build/cache/mt32samples"))
+    args = ap.parse_args(argv)
+    game = games.load(args.game)
+    shared = sounds.load(args.spec or game.config("mt32sounds.toml"), bank=game.label)
+    ctrl = mt32rom.read_control(args.roms / "MT32_Control.ROM")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    for path in args.inputs:
+        sid = path.stem.split("-")[0]
+        name = f"{game.prefix}{sid}"
+        notes, chan_prog = read_notes(path)[:2]
+        spec = song_spec(shared, notes, chan_prog, name)
+        print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design})")
+        bank, wb, programs, drums = build(spec, args.design, ctrl, args.smf2wav, args.roms, args.cache)
+        (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
+        (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
+        first = min(programs.values(), default=1)
+        bmap = BankMap(name, f"{name}.BNK", KIT_SLOTS[0], first, programs, drums, f"{name}.WAV")
+        seq, rep = convert(mido.MidiFile(path), bmap, {}, bank, title=game.song_title(sid))
+        (args.out_dir / game.song_file(sid, "SEQ")).write_bytes(seq.to_bytes())
+        for w in rep.warnings:
+            print(f"    warning: {w}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

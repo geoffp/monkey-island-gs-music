@@ -7,6 +7,7 @@ point to. This file began as the 2026-11-07 overnight work list (`plans/TODO.md`
 - shortened shared attacks by measured cost: tried as the attack-fit trial, rejected
   (`docs/ninjatrackerplus.md`, "Attacks sized to their measured length").
 
+- [ ] **MIDI Synth: the NTP advancements, a boot-to-player volume, Gen 2 for fidelity, 14 voices?** `plans/midisynth-port.md`. Tabled 2026-11-14 on branch `midisynth-port`, awaiting listening tests (listed in the plan).
 - [ ] **docsim 2.0** (auditory, phase-free measure for the planner; loop budget first, then priced merges): `plans/docsim2.md`, evidence in `docs/similarity-measures.md`.
 - [ ] **MI153 pipe-organ buzz** (user, 2026-11-13): not the loops. Keys 52–54 carry key 60's beating (+7–20 dB inharmonic over Munt), and Pipe Organ Lo 43/45 alias at 12.6/14.1 kHz (+6.5 dB). A zone near 54 and a higher low-organ rate; a build check "inharmonic excess over Munt per key". `docs/similarity-measures.md`.
 - [ ] **MI2 / Fate of Atlantis song names, and MI2 songs the iMUSE reader cuts short** (113 guard kiosk, 175): `plans/song-names-other-games.md`.

@@ -17,6 +17,20 @@ default_bank = "MI1"
 folder = "MT32"
 source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 program numbers and rhythm keys)
 
+# Per-song banks (src/migs/msbank.py, `just msbanks`): each song gets its own MInnn.BNK/.WAV
+# with only its sounds, one slot per MT-32 program. Two instrument designs side by side:
+[profiles.song]           # generator 1 plays the whole MT-32 sound, generator 2 is silent
+per_song = "single"
+folder = "Song"
+
+[profiles.pairs]          # generator 1 plays MT-32 partial pair 1-2, generator 2 pair 3-4 (docs/mt32-rom.md)
+per_song = "pairs"
+folder = "Pairs"
+
+[profiles.best]           # per instrument, whichever of the two docsim2 scores closer to Munt
+per_song = "best"
+folder = "Best"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

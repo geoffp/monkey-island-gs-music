@@ -33,6 +33,7 @@ gs2      := if os() == "macos" { vendor / "gssquared/GSSquared.app/Contents/MacO
 cp2      := vendor / "cp2/cp2"
 cp2_zip  := if platform == "linux-x86_64" { "linux-x64_sc" } else if os() == "macos" { "osx-x64_sc" } else { "" }
 smf2wav  := vendor / "munt/bin/mt32emu-smf2wav"
+merlin32 := vendor / "bin/merlin32"
 sf2      := vendor / "soundfonts/GeneralUser-GS.sf2"
 
 # Pinned versions / checksums (sha256)
@@ -47,6 +48,8 @@ cp2_ver       := "1.2.0"    # fadden/CiderPress2 (no published checksums: pinned
 cp2_sha       := if cp2_zip == "linux-x64_sc" { "8c8748a0b484b4a778354146ffe4b6b44527f066b440a2e7bccebf4050948981" } else { "a1b9d98adb7ca020d103a271eea67025e2eb03f7aa132907d5b8d4471ddc93c6" }
 munt_tag      := "munt_2_8_3"
 munt_sha      := "a9baa120bbcdd9e5af7ed0878a32c59b378b730612459851b9acafcd76519b72"
+merlin32_ver  := "1.2"      # Brutal Deluxe Merlin32 (65816 cross-assembler; no published checksums: pinned here)
+merlin32_sha  := "4022503d0fa779529190acc2b598c766f522da5012c12890179cb437b504f43d"
 sf2_rev       := "684543d5e5efaef08d02be50dcda8d552478fa60"   # mrbumpy409/GeneralUser-GS
 sf2_sha       := "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
 synthfile_url := "https://mirrors.apple2.org.za/ground.icaen.uiowa.edu/apple16/gno/sounds/synthfile15.shk"
@@ -150,7 +153,7 @@ sync:
     uv sync
 
 # All downloaded/built dependencies
-fetch: fetch-gssquared fetch-mcp fetch-cp2 fetch-soundfont fetch-munt fetch-synthfile fetch-docs fetch-ntp fetch-system6
+fetch: fetch-gssquared fetch-mcp fetch-cp2 fetch-soundfont fetch-munt fetch-merlin32 fetch-synthfile fetch-docs fetch-ntp fetch-system6
 
 # GSSquared emulator (Linux x86_64 AppImage, macOS app; none for other platforms)
 fetch-gssquared:
@@ -214,6 +217,24 @@ _build-munt:
       -DCMAKE_INSTALL_PREFIX="$PWD/$d"
     cmake --build "$d/build" -j {{num_cpus()}}   # a bare -j is GNU make only
     cmake --install "$d/build"
+
+# Merlin32 (Brutal Deluxe): 65816 cross-assembler that writes OMF S16 files, for the MIDI Synth
+# player. Built from its source with cc on every platform (again when merlin32_ver changes).
+fetch-merlin32:
+    @{{fresh}} run "{{vendor}}/merlin32/.inputs" --out "{{merlin32}}" "text:{{merlin32_ver}} {{merlin32_sha}}" -- just _build-merlin32
+
+_build-merlin32:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{lowprio}}
+    d="{{vendor}}/merlin32"; zip="$d/Merlin32_v{{merlin32_ver}}.zip"
+    mkdir -p "$d" "{{vendor}}/bin"
+    {{fresh}} get "https://www.brutaldeluxe.fr/products/crossdevtools/merlin/Merlin32_v{{merlin32_ver}}.zip" "$zip" {{merlin32_sha}}
+    rm -rf "$d/src" && mkdir "$d/src" && unzip -q -o "$zip" -d "$d/src"
+    src=$(find "$d/src" -type d -name Source | head -1)
+    # warnings off: the 2016 source predates current compilers' defaults
+    ${CC:-cc} -O2 -w -o "{{merlin32}}" "$src"/*.c
+    "{{merlin32}}" 2>&1 | head -1 || true
 
 # synthfile 1.5 (Dave Tribby): MIDI Synth file-format reference source
 fetch-synthfile: fetch-cp2
@@ -304,6 +325,69 @@ emu-test speed=emu_speed: fetch-gssquared
       --card 7=bazfast3 --disk 7:1={{prefix}}.TEST.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
     "{{gs2}}" "$PWD/{{out}}/disks/{{lowercase(prefix)}}-test.gs2"
+
+# Per-song MIDI Synth banks and sequences for each `per_song` profile in the game's midisynth.toml
+# (src/migs/msbank.py) -> build/<game>/seq/<profile>/
+msbanks: extract fetch-munt
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{lowprio}}
+    for pd in $(uv run python -I -c "import tomllib;c=tomllib.load(open('{{gconf}}/midisynth.toml','rb'));print(' '.join(f'{k}:{v[\"per_song\"]}' for k,v in c['profiles'].items() if 'per_song' in v))"); do
+      IFS=: read -r name design <<< "$pd"
+      d={{out}}/seq/$name; rm -rf "$d"
+      uv run msbank --game {{game}} --design "$design" {{out}}/extracted/midi/mt32/*.mid -o "$d" > "$d.log" 2>&1 || { cat "$d.log"; exit 1; }
+      mv "$d.log" "$d/build.log"; echo "$name ($design): $(ls "$d"/*.SEQ | wc -l | tr -d ' ') songs (log: $d/build.log)"
+    done
+
+# MSPLAY, the MIDI Synth player (src/iigs/msplay, Merlin32) -> build/msplay/MSPLAY (shared by every game)
+msplay: fetch-merlin32
+    @{{fresh}} run build/msplay/.inputs --out build/msplay/MSPLAY src/iigs/msplay {{merlin32}} -- just _build-msplay
+
+_build-msplay:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d=build/msplay; rm -rf "$d" && mkdir -p "$d" && cp src/iigs/msplay/*.s "$d/"
+    m32="$PWD/{{merlin32}}"
+    (cd "$d" && "$m32" -V . msplay.lnk.s > build.log 2>&1) || { grep -i error "$d/build.log" "$d"/error_output.txt 2>/dev/null | head; exit 1; }
+    rm -f "$d"/*.s
+    echo "$d/MSPLAY: $(wc -c < "$d/MSPLAY" | tr -d ' ') bytes"
+
+# The MIDI Synth disk: the least of System 6.0.4 that runs MIDI Synth, booting straight into
+# MSPLAY (*:System:Start), with a folder per export profile (sequences, banks, waves) and the
+# player's index (src/migs/msdisk.py). build/<game>/disks/<prefix>.MS.PO; `just emu-ms` boots it.
+msdisk: fetch-system6 fetch-cp2 msplay seq msbanks
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{lowprio}}
+    cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.MS.PO"; st="$PWD/{{out}}/disks/msstage"
+    rm -rf "$st" "$img" && mkdir -p "$st"
+    x() { "$cp2" extract --preserve=naps --overwrite --exdir="$1" "${@:2}" >/dev/null; }
+    x "$st" "{{s6}}/System.Disk.po" ProDOS System/Start.GS.OS System/GS.OS System/GS.OS.Dev System/Error.Msg \
+      System/FSTs/Pro.FST System/FSTs/Char.FST System/Drivers/AppleDisk3.5 System/Drivers/Console.Driver System/System.Setup/Tool.Setup System/System.Setup/Resource.Mgr \
+      System/System.Setup/TS2 System/System.Setup/TS3
+    x "$st" "{{s6}}/synthLAB.po" System/Tools/Tool035
+    cp build/msplay/MSPLAY "$st/System/Start#b30000"
+    typed() {   # copy file $1 into dir $2 with its ProDOS type (NAPS suffix)
+      case "$1" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; *) return;; esac
+      cp "$1" "$2/$(basename "$1")#$t"
+    }
+    for prof in $(uv run msdisk --game {{game}} --profiles); do
+      IFS=: read -r name folder bnk wav <<< "$prof"; folder=$(echo "$folder" | tr a-z A-Z)
+      d="$st/$folder"; mkdir -p "$d"
+      for f in {{out}}/seq/$name/{{prefix}}[0-9]*.SEQ {{out}}/seq/$name/*.BNK {{out}}/seq/$name/*.WAV; do [ -f "$f" ] && typed "$f" "$d"; done
+      for f in "{{vendor}}/synthlab/$bnk" "{{vendor}}/synthlab/$wav"; do [ -f "$f" ] && typed "$f" "$d"; done
+    done
+    uv run msdisk --game {{game}} "$st"
+    {{fit_image}} "$img" {{prefix}}.MS "$st" '"$cp2" add "$img" *'
+    rm -rf "$st"
+    "$cp2" catalog "$img" | grep -E '^Disk|blocks free'
+
+# Boot the MIDI Synth disk in GSSquared (`just msdisk`)
+emu-ms speed=emu_speed: fetch-gssquared msdisk
+    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-ms.gs2 --name "{{label}} MIDI Synth (MSPLAY)" --speed {{speed}} \
+      --card 7=bazfast3 --disk 7:1={{prefix}}.MS.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+    @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
+    "{{gs2}}" "$PWD/{{out}}/disks/{{lowercase(prefix)}}-ms.gs2"
 
 # Experimental aside: boot System 6 + synthLAB with the MIDI Synth sequences (`just synthlab-disk`)
 emu-synthlab speed=emu_speed: fetch-gssquared synthlab-disk
@@ -515,11 +599,11 @@ synthlab-disk: fetch-system6 seq midisynth-drum-audition midisynth-tunetest
       case "$1" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; *) return;; esac
       cp "$1" "$2/$(basename "$1")#$t"
     }
-    for prof in $(uv run python -I -c "import tomllib;c=tomllib.load(open('{{gconf}}/midisynth.toml','rb'));print(' '.join(f'{k}:{v[\"folder\"]}:{c[\"banks\"][v[\"default_bank\"]][\"file\"]}:{c[\"banks\"][v[\"default_bank\"]][\"wave_file\"]}' for k,v in c['profiles'].items()))"); do
+    for prof in $(uv run msdisk --game {{game}} --profiles); do
       IFS=: read -r name folder bnk wav <<< "$prof"
       d="$st/synthLAB/$folder"; mkdir -p "$d"
       for f in {{out}}/seq/$name/*.SEQ; do typed "$f" "$d"; done
-      for f in "{{vendor}}/synthlab/$bnk" "{{vendor}}/synthlab/$wav" "{{out}}/seq/$name/$bnk" "{{out}}/seq/$name/$wav"; do
+      for f in "{{vendor}}/synthlab/$bnk" "{{vendor}}/synthlab/$wav" {{out}}/seq/$name/*.BNK {{out}}/seq/$name/*.WAV; do
         [ -f "$f" ] && typed "$f" "$d"
       done
     done
@@ -540,7 +624,7 @@ synthlab-disk: fetch-system6 seq midisynth-drum-audition midisynth-tunetest
 # Check that the fetched tools run on this machine, without the game data: CiderPress II makes
 # a ProDOS image and lists a file on it, Munt's smf2wav starts, GSSquared and gs2-mcp are
 # there where they have a build. (`just test` covers PHP and the NTP converter.)
-smoke: fetch-cp2 fetch-munt fetch-gssquared fetch-mcp
+smoke: fetch-cp2 fetch-munt fetch-merlin32 fetch-gssquared fetch-mcp
     #!/usr/bin/env bash
     set -euo pipefail
     t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -549,6 +633,8 @@ smoke: fetch-cp2 fetch-munt fetch-gssquared fetch-mcp
     echo hello > "$t/HELLO"; (cd "$t" && "$cp2" add t.po HELLO >/dev/null)
     "$cp2" list "$t/t.po" | grep -q HELLO && echo "CiderPress II: OK ($("$cp2" version | head -1))"
     "{{smf2wav}}" --help 2>&1 | grep -q "Munt" && echo "Munt smf2wav: OK"
+    m32="$PWD/{{merlin32}}"; printf ' rel\n xc\n xc\nmain rtl\n' > "$t/t.s"; printf ' dsk T\n typ $B3\n asm t.s\n sna main\n' > "$t/l.s"
+    (cd "$t" && "$m32" . l.s >/dev/null) && [ -s "$t/T" ] && echo "Merlin32: OK"
     if [ -x "{{gs2}}" ]; then echo "GSSquared: present"; else echo "GSSquared: none for {{platform}}"; fi
     if [ -x "{{vendor}}/bin/gs2-mcp" ]; then echo "gs2-mcp: present"; else echo "gs2-mcp: none for {{platform}}"; fi
 
