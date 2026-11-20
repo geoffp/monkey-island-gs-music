@@ -24,6 +24,7 @@ import functools
 import hashlib
 import io
 import math
+import multiprocessing
 import os
 import sys
 import tomllib
@@ -31,13 +32,13 @@ import time
 import traceback
 from typing import NamedTuple
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from . import audio, docram, docsim2, docvolume, games, pitchplan, sounds
+from . import audio, docram, docsim2, docvolume, games, pitchplan, slotpool, sounds
 from .docsim import NoteError, key_hz
 from .imuse import read_timbres
 from .modfile import mod_file
@@ -1382,7 +1383,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
     ap.add_argument("--cache", type=Path, default=Path("build/cache/mt32samples"))
     ap.add_argument("-j", "--jobs", type=int, default=0,
-                    help="songs built at once (worker processes); default half the CPUs")
+                    help="most songs of this variant built at once; default the slot pool's size (migs.slotpool: CPUs, "
+                         "cut down to what half the RAM holds), shared with the variants building at the same time")
     ap.add_argument("--only", nargs="+", metavar="ID",
                     help="build only these songs (sound ids, e.g. 154 or 9). Every input is still read, so "
                          "default sounds and a shared set come out as in a full build (just testdisk)")
@@ -1432,8 +1434,12 @@ def main(argv: list[str] | None = None) -> int:
     reserve = 255 - last_page
     args.out_dir.mkdir(parents=True, exist_ok=True)
     shared, bank = None, {}
+    pool = slotpool.Pool()          # slots shared with every other build on this machine (migs.slotpool)
     if mode == "shared":
-        shared = sample_set(spec, cfg, [(s.notes, s.programs) for s in songs], last_page, tables, munt, log=print)
+        # planning the shared set is heavy work in this process, outside the worker pool below: it
+        # counts as one build, so it waits for a slot like a song does
+        with pool.acquire():
+            shared = sample_set(spec, cfg, [(s.notes, s.programs) for s in songs], last_page, tables, munt, log=print)
         if bad := loop_problems(shared.samples, cfg):
             raise SystemExit("shared loops fail the tremolo/buzz check: " + "; ".join(bad))
         print(f"shared samples ({len(shared.samples)}, DOC {ntp_doc_pages(shared.samples, last_page)}/256 pages, "
@@ -1448,21 +1454,39 @@ def main(argv: list[str] | None = None) -> int:
     work = [SongJob(song, {**cfg, **conf.get("songs", {}).get(song.sid, {}), **bank}, spec, cfg, shared, last_page,
                     tables, munt, cc7, args.out_dir, game) for song in built]
     # songs are independent once the samples are known (per-song: each makes its own): one worker
-    # each, logs printed in song order
-    cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 2   # 3.13+: honours CPU affinity
-    jobs = min(args.jobs or max(1, cpus // 2), len(work))
-    print(f"ntpmod: building {len(work)} songs, {jobs} at a time ({time.monotonic() - t0:.0f} s)", flush=True)
-    with ProcessPoolExecutor(jobs) if jobs > 1 else contextlib.nullcontext() as pool:
-        if pool:
-            futures = [pool.submit(_build_song, w) for w in work]
-            for n, f in enumerate(as_completed(futures), 1):       # progress in finishing order,
-                sid, _, _, err = f.result()                        # the songs' logs below in song order
-                print(f"ntpmod: [{n}/{len(work)}] {game.prefix}{sid} {'FAILED' if err else 'built'} "
-                      f"({time.monotonic() - t0:.0f} s)", flush=True)
-            results = (f.result() for f in futures)
-        else:
-            results = map(_build_song, work)
-        reports, failed = _gather(results)
+    # each, logs printed in song order. How many run at once is decided by the slots (migs.slotpool),
+    # shared with the other variants building at the same time; -j caps this variant's share.
+    jobs = min(args.jobs or pool.size, len(work))
+    print(f"ntpmod: building {len(work)} songs, {jobs} at a time of {pool.size} slots ({time.monotonic() - t0:.0f} s)",
+          flush=True)
+    if jobs > 1:
+        # One song per worker process (max_tasks_per_child=1): a worker that stayed alive after its
+        # song would keep its memory (the slot is released when the song ends, so idle workers aren't
+        # counted), and its peak would be a high-water mark over several songs. The start method is
+        # pinned so that behaves the same everywhere: with the default `fork` (Linux, Python < 3.14)
+        # every worker would start at the first submit, and max_tasks_per_child isn't allowed. A fresh
+        # process costs an import of numpy and scipy; forkserver preloads migs.ntpmod once so that's a fork.
+        ctx = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "forkserver")
+        if ctx.get_start_method() == "forkserver":
+            ctx.set_forkserver_preload(["migs.ntpmod"])
+
+        def progress(n, i, f):                                     # in finishing order; the songs'
+            sid, _, _, err = f.result()                            # logs are printed below, in song order
+            print(f"ntpmod: [{n}/{len(work)}] {game.prefix}{sid} {'FAILED' if err else 'built'} "
+                  f"({time.monotonic() - t0:.0f} s)", flush=True)
+
+        with ProcessPoolExecutor(jobs, mp_context=ctx, max_tasks_per_child=1) as executor:
+            futures = slotpool.run_jobs(_build_song, work, pool, executor, width=jobs, on_done=progress)
+            results = [f.result() for f in futures]
+    else:
+        # in this process: still one slot per song, or three variants at -j 1 would build three at once
+        def one(w):
+            with pool.acquire():
+                return _build_song(w)
+        results = [one(w) for w in work]
+    if pool.waited_for_memory:
+        print(f"ntpmod: held back {pool.waited_for_memory} times by low free memory")
+    reports, failed = _gather(results)
     _print_reports(reports, game.prefix)
     for sid, why in failed:
         print(f"FAILED {game.prefix}{sid}: {why} (no MOD; its log is above)")

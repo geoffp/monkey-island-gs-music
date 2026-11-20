@@ -2,8 +2,8 @@
 # Build a few songs in one or more NTP variants, away from the real build, and print what the planner did.
 #   tools/ntp_bench.sh TAG GAME MODE[,MODE...] SONG...   e.g.  tools/ntp_bench.sh try1 atlantis move-per-song 48
 #   MIGS_JOBS=2 tools/ntp_bench.sh t1 monkey inst-per-song,inst-shared,shot-per-song 152 167
-# Several variants (comma-separated) build at once, as `just ntpmod` does; MIGS_JOBS is the worker
-# processes per variant (default: ntpmod's, half the CPUs). Prints the wall time.
+# Several variants (comma-separated) build at once, as `just ntpmod` does, sharing the build slots
+# (migs.slotpool); MIGS_JOBS caps the songs of one variant at once. Prints the wall time.
 # Output: build/bench/TAG/GAME-MODE/ (MODs) and build/bench/TAG/GAME-MODE.log (the whole log).
 # Prints errors, the loop planner's lines and each song's summary. --only still reads every
 # song, so the MODs equal a full build's.

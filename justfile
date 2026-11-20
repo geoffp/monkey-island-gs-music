@@ -497,13 +497,15 @@ _ntpmod-one mode:
     d="{{out}}/ntp/{{mode}}"; rm -rf "$d" && mkdir -p "$d/wav"
     uv run ntpmod --game {{game}} {{out}}/extracted/midi/mt32/*.mid -o "$d" --samples "{{mode}}"
     # previews as the IIgs's DOC plays them (migs.docrender: no interpolation, the measured volume curve)
-    ls $d/*.mod | xargs -P {{num_cpus()}} -n 4 uv run docrender -o "$d/wav"
+    # (each step runs holding one build slot, so the previews of one variant don't pile on top of
+    # the songs another is still building: src/migs/slotpool.py, stdlib only; xargs just keeps the queue)
+    ls $d/*.mod | xargs -P {{num_cpus()}} -n 4 python3 -I src/migs/slotpool.py run -- uv run docrender -o "$d/wav"
     echo "previews: $d/wav/ (as the DOC plays them)"
     # and as a desktop player smooths them (libopenmpt: interpolated, linear volume), if ffmpeg has it
     # (not grep -q: it exits at the first match, ffmpeg dies of SIGPIPE, and pipefail fails the test)
     if {{has_openmpt}}; then
       mkdir -p "$d/wav-desktop"
-      ls $d/*.mod | xargs -P {{num_cpus()}} -I{} sh -c \
+      ls $d/*.mod | xargs -P {{num_cpus()}} -I{} python3 -I src/migs/slotpool.py run -- sh -c \
         'ffmpeg -hide_banner -loglevel error -y -f libopenmpt -i "$1" -ac 2 -ar 44100 "$2/wav-desktop/$(basename "$1" .mod).wav"' _ {} "$d"
       echo "desktop previews: $d/wav-desktop/"
     fi
