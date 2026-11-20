@@ -312,8 +312,12 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         print(main.__doc__, file=sys.stderr)
         return 2
-    with Pool().acquire():
-        return subprocess.call(cmd)
+    # CMD here is a light step (a preview render), not a song build: no stagger (nothing to ramp up) and
+    # no memory guard (estimate 0); it still waits for a slot, so it can't pile on the songs building
+    with Pool(stagger=0).acquire(estimate_mb=0):
+        rc = subprocess.call(cmd)
+    # a command killed by a signal gives -N: report it as a shell does (128 + N), not as sys.exit(-N)'s 256 - N
+    return 128 - rc if rc < 0 else rc
 
 
 if __name__ == "__main__":

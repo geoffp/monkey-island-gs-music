@@ -199,3 +199,15 @@ def test_run_jobs_starts_in_the_given_order_and_reports_each_job_s_seconds(tmp_p
     assert started == [12, 10, 11]
     assert [f.result() for f in futures] == [10, 11, 12]       # still in job order
     assert set(took) == {0, 1, 2} and all(t >= 0.05 for t in took.values())
+
+
+def test_run_is_not_staggered_and_reports_a_signal_as_a_shell_does(tmp_path):
+    # a preview step takes a slot but not the build's 1 s stagger: with a minute's stagger a build
+    # step would wait, a `run` must not (the timeout is the failure)
+    env = {**os.environ, "MIGS_POOL": str(tmp_path / "slots"), "MIGS_SLOTS": "2", "MIGS_STAGGER_S": "60"}
+    for _ in range(3):
+        assert subprocess.call([sys.executable, "-I", str(SCRIPT), "run", "--", sys.executable, "-c", "pass"],
+                               env=env, timeout=30) == 0
+    killed = subprocess.call([sys.executable, "-I", str(SCRIPT), "run", "--", sys.executable, "-c",
+                              "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"], env=env, timeout=30)
+    assert killed == 128 + 9
