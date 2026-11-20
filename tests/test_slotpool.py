@@ -164,3 +164,38 @@ def test_run_jobs_gives_a_slot_back_when_a_job_fails(tmp_path):
         futures = slotpool.run_jobs(boom, [1, 2], pool, ex)
     assert all(isinstance(f.exception(), ValueError) for f in futures)
     assert pool.held() == 0
+
+
+def test_longest_first_starts_unknown_and_slow_jobs_first_and_keeps_ties_in_order():
+    keys = ["a", "b", "c", "d", "e"]
+    costs = {"a": 5.0, "b": 50.0, "c": 5.0, "d": 20.0}         # "e" has no recorded time
+    assert slotpool.longest_first(keys, costs) == [4, 1, 3, 0, 2]
+    assert slotpool.longest_first(keys, {}) == [0, 1, 2, 3, 4]  # nothing known: song order
+
+
+def test_costs_are_merged_not_replaced_and_a_bad_file_is_ignored(tmp_path):
+    path = tmp_path / "t" / "g-v.json"
+    assert slotpool.read_costs(path) == {}
+    slotpool.write_costs(path, {"152": 3.04, "167": 61.0})
+    slotpool.write_costs(path, {"167": 58.0})                  # a build of one song keeps the others
+    assert slotpool.read_costs(path) == {"152": 3.0, "167": 58.0}
+    path.write_text("{ not json")
+    assert slotpool.read_costs(path) == {}
+    assert not list(path.parent.glob("*.tmp"))                 # no temporary file left behind
+
+
+def test_run_jobs_starts_in_the_given_order_and_reports_each_job_s_seconds(tmp_path):
+    pool = _pool(tmp_path, 1)                                  # one at a time: the start order is visible
+    started = []
+
+    def work(n):
+        started.append(n)
+        time.sleep(0.05)
+        return n
+
+    took = {}
+    with ThreadPoolExecutor(1) as ex:
+        futures = slotpool.run_jobs(work, [10, 11, 12], pool, ex, order=[2, 0, 1], seconds=took)
+    assert started == [12, 10, 11]
+    assert [f.result() for f in futures] == [10, 11, 12]       # still in job order
+    assert set(took) == {0, 1, 2} and all(t >= 0.05 for t in took.values())

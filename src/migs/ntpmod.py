@@ -1475,9 +1475,19 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ntpmod: [{n}/{len(work)}] {game.prefix}{sid} {'FAILED' if err else 'built'} "
                   f"({time.monotonic() - t0:.0f} s)", flush=True)
 
+        # Slowest song first, by the seconds each took last time (build/cache/songtimes/<game>-<variant>.json):
+        # with the long songs started last, one of them runs alone at the end. Only the order of
+        # starting changes; the MODs and the logs (in song order) are the same.
+        times_file = slotpool.COSTS_DIR / f"{game.id}-{variant}.json"
+        keys = [str(w.song.sid) for w in work]
+        took: dict[int, float] = {}
         with ProcessPoolExecutor(jobs, mp_context=ctx, max_tasks_per_child=1) as executor:
-            futures = slotpool.run_jobs(_build_song, work, pool, executor, width=jobs, on_done=progress)
+            futures = slotpool.run_jobs(_build_song, work, pool, executor, width=jobs, on_done=progress,
+                                        order=slotpool.longest_first(keys, slotpool.read_costs(times_file)),
+                                        seconds=took)
             results = [f.result() for f in futures]
+        slotpool.write_costs(times_file, {keys[i]: t for i, t in took.items()
+                                          if results[i][3] is None})     # a failed song's time says nothing
     else:
         # in this process: still one slot per song, or three variants at -j 1 would build three at once
         def one(w):

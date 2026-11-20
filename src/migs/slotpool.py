@@ -20,6 +20,7 @@ CMD holding one slot (previews: docs/ninjatrackerplus.md, "Build scheduling").""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -213,11 +214,46 @@ class Pool:
         return slot
 
 
-def run_jobs(fn, jobs: list, pool: Pool, executor, *, width: int | None = None, on_done=None) -> list:
+COSTS_DIR = DEFAULT_DIR.parent / "songtimes"
+
+
+def read_costs(path: Path) -> dict[str, float]:
+    """Seconds each job took in the last build recorded at `path` (job key -> seconds); {} if none or
+    unreadable. A cost is only a hint for the order, so a damaged file is not an error."""
+    try:
+        return {str(k): float(v) for k, v in json.loads(Path(path).read_text()).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def write_costs(path: Path, costs: dict[str, float]) -> None:
+    """Merge `costs` into the file at `path` (jobs not in `costs` keep their old figure: a build of
+    two songs doesn't forget the others). Written to a temporary file and renamed, so a reader never
+    sees half a file. One writer per file in practice (a game's variant), so no lock."""
+    path = Path(path)
+    merged = {**read_costs(path), **{str(k): round(v, 1) for k, v in costs.items()}}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(merged, indent=0, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+def longest_first(keys: list[str], costs: dict[str, float]) -> list[int]:
+    """The indexes of `keys`, slowest first by `costs`. A job with no recorded cost goes first (it
+    might be the slowest, and starting it late is what makes a tail), ties keep their order. Putting
+    the long jobs first makes the build finish when the last long job does, instead of a long one
+    starting late and running alone."""
+    return sorted(range(len(keys)), key=lambda i: -costs.get(keys[i], float("inf")))
+
+
+def run_jobs(fn, jobs: list, pool: Pool, executor, *, width: int | None = None, on_done=None,
+             order: list[int] | None = None, seconds: dict[int, float] | None = None) -> list:
     """fn(job) for every job in `executor`, a slot taken before each submit and released when it is
     done; at most `width` at once from here (default: the pool's size). Returns the futures in job
     order; on_done(count, job_index, future) is called as each finishes. A job's exception is its
-    future's: the caller decides what it means.
+    future's: the caller decides what it means. `order` is the order to start them in (job indexes;
+    default job order: see longest_first); the results still come back in job order. `seconds`, if
+    given, is filled with how long each job took, submit to done (a job index -> seconds).
 
     The slot is taken here, in the parent, before submitting, not inside the worker: a worker that
     waited for its slot would sit idle holding its memory (and with `fork` all of them would exist at
@@ -225,7 +261,8 @@ def run_jobs(fn, jobs: list, pool: Pool, executor, *, width: int | None = None, 
     submit while slots are free, then wait up to POLL_S for any job to finish."""
     from concurrent.futures import FIRST_COMPLETED, wait
     width = width or pool.size
-    pending = deque(range(len(jobs)))
+    pending = deque(range(len(jobs)) if order is None else order)
+    started: dict[object, float] = {}
     futures: dict[int, object] = {}
     index: dict[object, int] = {}           # future -> job index, for on_done
     live: set = set()
@@ -244,6 +281,7 @@ def run_jobs(fn, jobs: list, pool: Pool, executor, *, width: int | None = None, 
             # the done-callback runs in the executor's thread, when the job ends, however it ends
             f.add_done_callback(lambda _f, s=slot: s.release())
             futures[i], index[f] = f, i
+            started[f] = time.monotonic()
             live.add(f)
         if live:
             done, live = wait(live, timeout=POLL_S, return_when=FIRST_COMPLETED)
@@ -252,6 +290,8 @@ def run_jobs(fn, jobs: list, pool: Pool, executor, *, width: int | None = None, 
             time.sleep(POLL_S)               # nothing of ours is running: other builds hold the slots
         for f in done:
             finished += 1
+            if seconds is not None:
+                seconds[index[f]] = time.monotonic() - started[f]
             if on_done:
                 on_done(finished, index[f], f)
     return [futures[i] for i in range(len(jobs))]
