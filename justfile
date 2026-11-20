@@ -431,13 +431,22 @@ render: extract fetch-munt fetch-soundfont
     m={{out}}/extracted
     mkdir -p $m/wav/mt32 $m/wav/gm
     rm -f $m/wav/mt32/*.wav $m/wav/gm/*.wav      # names in song_names.toml rename the files
-    for f in $m/midi/mt32/*.mid; do
-      n=$(basename "$f" .mid)
+    # one song at a time is ~60 s of mostly waiting for single-threaded tools, so songs go through
+    # xargs on all cores; each holds a build slot (slotpool.py), like the other heavy steps. The
+    # per-song steps are a bash function exported to the nested bash (exporting functions works in
+    # bash 3.2), with its inputs as exported variables. That bash doesn't inherit `set -e`, so it is
+    # set again: a failed step fails the song, and a failed song makes xargs (and this recipe) fail
+    export m="$m" smf2wav="{{smf2wav}}" roms="{{roms}}" sf2="{{sf2}}"
+    render_one() {
+      local f=$1 n; n=$(basename "$f" .mid)
       # float output (no clipping inside Munt), then only the too-loud songs are turned down
-      "{{smf2wav}}" --quiet -m "{{roms}}" -f -r 1 --output-sample-format=1 -o "$m/wav/mt32/$n.float.wav" "$f"
+      "$smf2wav" --quiet -m "$roms" -f -r 1 --output-sample-format=1 -o "$m/wav/mt32/$n.float.wav" "$f"
       uv run python -m migs.wavlimit "$m/wav/mt32/$n.float.wav" "$m/wav/mt32/$n.wav"; rm "$m/wav/mt32/$n.float.wav"
-      fluidsynth -ni -q -F "$m/wav/gm/$n.wav" "{{sf2}}" "$m/midi/gm/$n.mid" >/dev/null
-    done
+      fluidsynth -ni -q -F "$m/wav/gm/$n.wav" "$sf2" "$m/midi/gm/$n.mid" >/dev/null
+    }
+    export -f render_one
+    find "$m/midi/mt32" -name '*.mid' -print0 | xargs -0 -P {{num_cpus()}} -I{} \
+      python3 -I src/migs/slotpool.py run -- bash -c 'set -e; render_one "$1"' _ {}
     ls $m/wav/*/ | head -50
 
 # Stock synthLAB banks/waves/sample sequences, extracted from System 6.0.4's synthLAB disk
