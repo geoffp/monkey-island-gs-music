@@ -128,8 +128,6 @@ def avg_cycle(x: np.ndarray, start: float, period: float, cycles: int, fine: int
 
 def one_cycle(x: np.ndarray, start: int, period: float, cycles: int = 4, out: int = 256) -> np.ndarray:
     """Average `cycles` consecutive periods from `start`, band-limited to `out` points (periodic)."""
-    from scipy.signal import resample  # lazy: keeps scipy.signal out of every tool's start-up
-
     return resample(avg_cycle(x, start, period, cycles, 4096, lambda x, pos: np.interp(pos, np.arange(len(x)), x)), out)
 
 

@@ -19,9 +19,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from .audio import resample
 
-from .audio import interp_at, ncc, onset, quantise8, refine_period, rms, smooth
+from .audio import interp_at, ncc, onset, quantise8, refine_period, resample, rms, smooth
 from .docsim import key_hz
 from .docram import DOC_RATE
 from .munt import SR

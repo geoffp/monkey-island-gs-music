@@ -22,10 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from .audio import resample
 
 from . import audio, docram, docsim, docsim2, loopbuild
-from .audio import smooth
+from .audio import resample, smooth
 from .munt import SR, Munt
 
 PAL = 7093789.2 / 2                       # Amiga PAL clock / 2: rate = PAL / period (NTP)
