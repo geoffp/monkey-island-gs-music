@@ -211,3 +211,25 @@ def test_run_is_not_staggered_and_reports_a_signal_as_a_shell_does(tmp_path):
     killed = subprocess.call([sys.executable, "-I", str(SCRIPT), "run", "--", sys.executable, "-c",
                               "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"], env=env, timeout=30)
     assert killed == 128 + 9
+
+
+def test_run_passes_a_stop_signal_on_and_keeps_the_slot_until_the_command_has_ended(tmp_path):
+    env = {**os.environ, "MIGS_POOL": str(tmp_path / "slots"), "MIGS_SLOTS": "1"}
+    marker = tmp_path / "child-pid"
+    # the command records its pid, then sleeps; a SIGTERM must reach it (it dies, python's default)
+    code = f"import os, time; open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    wrapper = subprocess.Popen([sys.executable, "-I", str(SCRIPT), "run", "--", sys.executable, "-c", code], env=env)
+    try:
+        end = time.monotonic() + 20
+        while not marker.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        time.sleep(0.2)                                        # the pid is written; let it settle
+        pid = int(marker.read_text())
+        wrapper.send_signal(signal.SIGTERM)                    # only the wrapper is signalled
+        assert wrapper.wait(timeout=20) == 128 + signal.SIGTERM
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)                                    # the command is gone too, not orphaned
+        assert _pool(tmp_path, 1).held() == 0
+    finally:
+        wrapper.kill()
+        wrapper.wait()

@@ -91,7 +91,7 @@ ntp_inputs    := "py:src/migs/ntpmod.py config/doc-volume.toml " + gconf + "/gam
 # decides; a NAPS resource fork, NAME#tttaaaar, is part of its file's entry). p8_tree's GAP placeholders are made anew each time. Odd sizes would work too
 # (CFFA3000, Floppy Emu SmartPort mode and emulators size block devices from the file), but a
 # power of two leaves room to copy a file on by hand.
-fit_image     := 'fiti() { local img=$1 vol=$2 st=$3 fill=$4 size want got bytes; bytes=$(find "$st" -type f -exec cat {} + | wc -c); for size in 1 2 4 8 16 32; do [ $((size * 1048576)) -ge "$bytes" ] || continue; rm -f "$img"; find "$st" -name "GAP.*" -delete; "$cp2" create-disk-image "$img" ${size}m prodos >/dev/null; "$cp2" rename "$img" : "$vol" >/dev/null; (cd "$st" && eval "$fill") >/dev/null 2>&1 || true; want=$(find "$st" -mindepth 1 ! -regex ".*#[0-9a-fA-F]\{6\}r" | wc -l); got=$("$cp2" list "$img" 2>/dev/null | grep -c . || true); if [ "$got" -ge "$want" ]; then echo "$(basename "$img"): $size MB"; return 0; fi; done; echo "$(basename "$img"): ${want:-$bytes bytes} do not fit in 32 MB"; return 1; }; fiti'
+fit_image     := 'fiti() { local img=$1 vol=$2 st=$3 fill=$4 size want got bytes; bytes=$(find "$st" -type f ! -name "GAP.*" -exec cat {} + | wc -c); for size in 1 2 4 8 16 32; do [ $((size * 1048576)) -ge "$bytes" ] || continue; rm -f "$img"; find "$st" -name "GAP.*" -delete; "$cp2" create-disk-image "$img" ${size}m prodos >/dev/null; "$cp2" rename "$img" : "$vol" >/dev/null; (cd "$st" && eval "$fill") >/dev/null 2>&1 || true; want=$(find "$st" -mindepth 1 ! -regex ".*#[0-9a-fA-F]\{6\}r" | wc -l); got=$("$cp2" list "$img" 2>/dev/null | grep -c . || true); if [ "$got" -ge "$want" ]; then echo "$(basename "$img"): $size MB"; return 0; fi; done; echo "$(basename "$img"): $bytes bytes${want:+ ($want entries)} do not fit in 32 MB"; return 1; }; fiti'
 # Distribution archives of image $1 in build/<game>/dist/: <volume>.zip holds the image itself (for
 # emulators, CFFA3000, Floppy Emu), <volume>.SHK the volume's files with their ProDOS types (to
 # unpack with ShrinkIt on a IIgs). cp2 makes .SDK (ShrinkIt disk) archives only of floppy sizes.
@@ -434,19 +434,22 @@ render: extract fetch-munt fetch-soundfont
     # one song at a time is ~60 s of mostly waiting for single-threaded tools, so songs go through
     # xargs on all cores; each holds a build slot (slotpool.py), like the other heavy steps. The
     # per-song steps are a bash function exported to the nested bash (exporting functions works in
-    # bash 3.2), with its inputs as exported variables. That bash doesn't inherit `set -e`, so it is
-    # set again: a failed step fails the song, and a failed song makes xargs (and this recipe) fail
+    # bash 3.2), with its inputs as exported variables; a failed song makes xargs (and this recipe) fail
     export m="$m" smf2wav="{{smf2wav}}" roms="{{roms}}" sf2="{{sf2}}"
     render_one() {
       local f=$1 n; n=$(basename "$f" .mid)
+      # the steps are chained with && (not left to set -e, which bash ignores in a function that is
+      # the left side of ||): any failure fails the song
       # float output (no clipping inside Munt), then only the too-loud songs are turned down
-      "$smf2wav" --quiet -m "$roms" -f -r 1 --output-sample-format=1 -o "$m/wav/mt32/$n.float.wav" "$f"
-      uv run python -m migs.wavlimit "$m/wav/mt32/$n.float.wav" "$m/wav/mt32/$n.wav"; rm "$m/wav/mt32/$n.float.wav"
-      fluidsynth -ni -q -F "$m/wav/gm/$n.wav" "$sf2" "$m/midi/gm/$n.mid" >/dev/null
+      "$smf2wav" --quiet -m "$roms" -f -r 1 --output-sample-format=1 -o "$m/wav/mt32/$n.float.wav" "$f" &&
+        uv run python -m migs.wavlimit "$m/wav/mt32/$n.float.wav" "$m/wav/mt32/$n.wav" &&
+        rm "$m/wav/mt32/$n.float.wav" &&
+        fluidsynth -ni -q -F "$m/wav/gm/$n.wav" "$sf2" "$m/midi/gm/$n.mid" >/dev/null
     }
     export -f render_one
+    # (a failing song is named here: the output of the parallel steps is interleaved)
     find "$m/midi/mt32" -name '*.mid' -print0 | xargs -0 -P {{num_cpus()}} -I{} \
-      python3 -I src/migs/slotpool.py run -- bash -c 'set -e; render_one "$1"' _ {}
+      python3 -I src/migs/slotpool.py run -- bash -c 'render_one "$1" || { echo "render failed: $1" >&2; exit 1; }' _ {}
     ls $m/wav/*/ | head -50
 
 # Stock synthLAB banks/waves/sample sequences, extracted from System 6.0.4's synthLAB disk

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -315,7 +316,15 @@ def main(argv: list[str] | None = None) -> int:
     # CMD here is a light step (a preview render), not a song build: no stagger (nothing to ramp up) and
     # no memory guard (estimate 0); it still waits for a slot, so it can't pile on the songs building
     with Pool(stagger=0).acquire(estimate_mb=0):
-        rc = subprocess.call(cmd)
+        child = subprocess.Popen(cmd)
+
+        # If we are told to stop, tell CMD too and keep the slot until it has ended: a CMD left
+        # running after its wrapper died would work without a slot, outside the limit
+        def forward(signum, _frame):
+            child.send_signal(signum)
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, forward)
+        rc = child.wait()
     # a command killed by a signal gives -N: report it as a shell does (128 + N), not as sys.exit(-N)'s 256 - N
     return 128 - rc if rc < 0 else rc
 
