@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import resample
+from .audio import resample
 
 from .audio import interp_at, ncc, onset, quantise8, refine_period, rms, smooth
 from .docsim import key_hz

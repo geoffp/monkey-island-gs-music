@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import resample
+from .audio import resample
 
 from . import audio, docram, docsim, docsim2, loopbuild
 from .audio import smooth
@@ -410,6 +410,8 @@ def drum_rate(seg: np.ndarray, nbytes: int, lo: float, hi: float) -> float:
 VEL_POINTS = (1, 10, 20, 40, 64, 80, 100, 127)
 CC7_POINTS = (0, 10, 20, 32, 40, 52, 64, 77, 90, 100, 110, 120, 127)
 _PEAKS: dict[int, float] = {}
+# sync_span's results by (id(x), at, want, period, tol); the value keeps x, so its id can't be reused
+_SPANS: dict[tuple, tuple[np.ndarray, list]] = {}
 
 
 @functools.lru_cache(maxsize=None)
@@ -429,6 +431,7 @@ def forget_renders() -> None:
     song, growing past 1 GB a worker in six songs)."""
     cached_render.cache_clear()
     _PEAKS.clear()
+    _SPANS.clear()
 
 
 def _normalised(data: np.ndarray) -> tuple[np.ndarray, float]:
@@ -906,6 +909,17 @@ def key_movement(munt: Munt, program, key: int) -> docsim2.Movement:
 
 def sync_span(x: np.ndarray, at: float, want: float, period: float, tol: float = 0.04
               ) -> list[tuple[float, float, int]]:
+    """_sync_span, remembered: it doesn't depend on the loop size, which _sync_tuning tries one
+    after another, and each build_melodic makes a new _Source over the same render."""
+    key = (id(x), at, want, period, tol)
+    hit = _SPANS.get(key)
+    if hit is None:
+        hit = _SPANS[key] = (x, _sync_span(x, at, want, period, tol))
+    return list(hit[1])
+
+
+def _sync_span(x: np.ndarray, at: float, want: float, period: float, tol: float = 0.04
+               ) -> list[tuple[float, float, int]]:
     """Source spans from `at` after which the sound comes round again, near `want` samples (a
     whole number of its movement's cycles): (correlation, length, periods) for each whole number
     of note periods within `tol` of `want`, best first. The correlation is of the audio around

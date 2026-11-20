@@ -5,9 +5,23 @@ averaged cycles and relative pitch. Signals are mono floats at munt.SR."""
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import resample
 
 from .munt import SR
+
+
+def resample(x: np.ndarray, num: int) -> np.ndarray:
+    """scipy.signal.resample, imported on first use: scipy.signal takes ~0.7 s to load, and
+    most tools (docmap, ntpcheck) never resample."""
+    from scipy.signal import resample as _resample
+
+    return _resample(x, num)
+
+
+def resample_poly(x: np.ndarray, up: int, down: int) -> np.ndarray:
+    """scipy.signal.resample_poly, imported on first use (see resample)."""
+    from scipy.signal import resample_poly as _resample_poly
+
+    return _resample_poly(x, up, down)
 
 
 def smooth(x: np.ndarray, n: int) -> np.ndarray:
@@ -114,6 +128,8 @@ def avg_cycle(x: np.ndarray, start: float, period: float, cycles: int, fine: int
 
 def one_cycle(x: np.ndarray, start: int, period: float, cycles: int = 4, out: int = 256) -> np.ndarray:
     """Average `cycles` consecutive periods from `start`, band-limited to `out` points (periodic)."""
+    from scipy.signal import resample  # lazy: keeps scipy.signal out of every tool's start-up
+
     return resample(avg_cycle(x, start, period, cycles, 4096, lambda x, pos: np.interp(pos, np.arange(len(x)), x)), out)
 
 

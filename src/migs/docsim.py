@@ -26,10 +26,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import resample, resample_poly
 
 from .docram import DOC_RATE
-from .audio import quantise8
+from .audio import quantise8, resample, resample_poly
 from .munt import SR
 from .scorecache import Cache
 
