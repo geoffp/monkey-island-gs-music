@@ -34,6 +34,13 @@ stereo = true
 doc_volume = true
 folder = "Pairs"
 
+[profiles.pairs-thinned]  # pairs, with each sequence thinned to 7 voices (src/migs/msthin.py: inner chord notes give way
+per_song = "pairs"        # before bass, lead and drums, so MIDI Synth never steals)
+thin = true
+stereo = true
+doc_volume = true
+folder = "Pairs.Thinned"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute
