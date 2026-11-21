@@ -3,7 +3,7 @@
 low bass notes ended early on the DOC (docs/iigs-midisynth.md "Measured: steals and release
 tails on the DOC").
 
-KEYTEST.SEQ plays notes of a song's own bank (default MI160 of `best-thin-stereo`: an organ, a
+KEYTEST.SEQ plays notes of a song's own bank (default MI160 of `pairs`: an organ, a
 decaying bass and two kits), one step at a time (`steps`): each instrument alone over a key
 range, and low bass notes with a kit hit at the same time or a kit note-off while they're
 held. `midisynth-keytest build` writes the sequence beside a copy of the bank; `just
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("build", "run"):
         p = sub.add_parser(name)
-        p.add_argument("--profile", default="best-thin-stereo")
+        p.add_argument("--profile", default="pairs")
         p.add_argument("--song", default="160")
         p.add_argument("-o", "--out-dir", type=Path, help="default build/<game>/seq/keytest")
         if name == "run":
