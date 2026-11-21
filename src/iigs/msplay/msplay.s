@@ -833,6 +833,8 @@ poll_key        sep   #$20
 
 set_folder      sta   folder
                 sta   mb_folder
+                stz   loaded_bank     ; per-song banks have the same names in every folder (MI150.BNK):
+                                      ; the DOC and instruments hold the old folder's, so reload
                 stz   sel
                 stz   top
                 rts
