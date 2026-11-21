@@ -2,7 +2,7 @@
 """Steal check: does MIDI Synth steal voices from a sequence on the emulated DOC, and how long
 do its voices linger after note-off?
 
-`just midisynth-stealcheck "160 162" "best-thin best"` puts the named songs of those per-song
+`just midisynth-stealcheck "160 162" "best-thin-stereo best"` puts the named songs of those per-song
 profiles on a small MSPLAY disk, and `midisynth-stealcheck run` plays each in GSSquared
 (through gs2-mcp, driving MSPLAY's "MSPLAYMB" mailbox), sampling all 32 oscillators every
 17-33 ms into build/<game>/seq/stealcheck/<profile>/<song>.jsonl. `analyse` (also run after
