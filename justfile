@@ -469,6 +469,38 @@ midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
       --card 7=bazfast3 --disk 7:1={{prefix}}.MSVOL.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     uv run midisynth-voltest run --config {{out}}/disks/{{lowercase(prefix)}}-msvol.gs2 --log {{out}}/seq/voltest/doc.jsonl
 
+# Steal check (src/migs/midisynth_stealcheck.py): play songs of per-song MIDI Synth profiles
+# (built by `just msbanks`) in GSSquared, sample the DOC, and report MIDI Synth's voice steals
+# and release tails (sound ids: just midisynth-stealcheck "160 162" "best-thin best")
+# (the disk is built at low priority, the emulator runs at normal priority, as every emu recipe)
+midisynth-stealcheck songs profiles="best-thin best": fetch-gssquared fetch-mcp (_mssteal-disk songs profiles)
+    uv run midisynth-stealcheck --game {{game}} run --config {{out}}/disks/{{lowercase(prefix)}}-mssteal.gs2 --songs {{songs}} --profiles {{profiles}}
+
+_mssteal-disk songs profiles: fetch-system6 fetch-cp2 msplay
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{lowprio}}
+    cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.MSSTEAL.PO"; st="$PWD/{{out}}/disks/msstealstage"
+    rm -rf "$st" "$img" && mkdir -p "$st"
+    just _ms-system "$st"
+    for prof in $(uv run msdisk --game {{game}} --profiles); do
+      IFS=: read -r name folder bnk wav <<< "$prof"
+      case " {{profiles}} " in *" $name "*) ;; *) continue;; esac
+      d="$st/$(echo "$folder" | tr a-z A-Z)"; mkdir -p "$d"
+      for s in {{songs}}; do
+        for x in SEQ:d50001 BNK:d60001 WAV:d80004; do
+          f={{out}}/seq/$name/{{prefix}}$s.${x%%:*}
+          [ -f "$f" ] || { echo "$f missing: run just msbanks"; exit 1; }
+          cp "$f" "$d/$(basename "$f")#${x#*:}"
+        done
+      done
+    done
+    uv run msdisk --game {{game}} "$st"
+    {{fit_image}} "$img" {{prefix}}.MSSTEAL "$st" '"$cp2" add "$img" *'
+    rm -rf "$st"
+    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-mssteal.gs2 --name "{{label}} MIDI Synth steal check" --speed {{emu_speed}} \
+      --card 7=bazfast3 --disk 7:1={{prefix}}.MSSTEAL.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+
 # Boot the MIDI Synth disk in GSSquared (`just msdisk`)
 emu-ms speed=emu_speed: fetch-gssquared msdisk
     uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-ms.gs2 --name "{{label}} MIDI Synth (MSPLAY)" --speed {{speed}} \

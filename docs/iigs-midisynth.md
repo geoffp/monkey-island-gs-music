@@ -382,7 +382,7 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - **Drum hits last their own samples** (`msbank.sharp_kits` + `drum_seconds`). A kit has one envelope, which decays over its longest sample at the same rate as its release. So every hit held its voice that long, and a note-off couldn't shorten it. With thinning, kits stop at note-off (release rates 31), and each hit's note-off falls where its own zone's sample ends.
 - **Line** = a slot where at least 85% of notes start alone, ignoring overlaps under 60 ms. Without that allowance MI162's bass counted as alone at only 36% of its notes, not 96%.
 - **MI1, estimated (2026-11-21):** every song stays within 7 voices. Before thinning, 0–35% of each song's length was over the limit. Notes dropped: 0–5% in most songs. MI160 drops 308 of 2727, mostly inner (175) and bottom (88) chord notes, plus 19 bass notes. MI162 drops 210 of 1164, including 92 drum hits; its rhythm part alone reaches 7 notes at once.
-- **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet, and it isn't checked on the DOC; only the estimator says it never steals.
+- **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet. On the emulated DOC it doesn't steal pitched notes in MI160, MI162 or MI163 ("Measured: steals and release tails on the DOC").
 - **Cost on the IIgs:** fewer notes for MIDI Synth to play, so no extra CPU.
 
 ## Stereo (`stereo = true`, profile `best-stereo`, 2026-11-20)
@@ -423,6 +423,45 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
   - Quiet in emulators, whose DOC is linear, by design.
   - Not heard, and not measured on real hardware.
   - **Cost on the IIgs:** none; only the bank's volume values change.
+
+## Measured: steals and release tails on the DOC (2026-11-21)
+`just midisynth-stealcheck "160 162 163" "best-thin best"` (`src/migs/midisynth_stealcheck.py`, tests in `tests/test_midisynth_stealcheck.py`) builds `MI.MSSTEAL.PO` (MSPLAY with only those songs and profiles) and boots it in GSSquared v1.1.0 at 7.159 MHz. It plays each song through the MSPLAYMB mailbox and samples all 32 oscillators about every 17–33 ms into `build/monkey/seq/stealcheck/<profile>/MI<n>.jsonl`. `analyse` re-reads the logs (`report.txt`).
+- **How it judges.**
+  - A voice is oscillators 4v..4v+3, v = 0–6. It sounds while any of them runs, and a new note starts when generator 1's frequencies change or its oscillator A starts again.
+  - Each SEQ note is matched to the voice that starts within 60 ms of its expected time and plays its zone's wave pages at its frequency.
+  - The emulated clock runs about 0.9% slow against the sequence's nominal tempo: the offset falls from +0.54 to −0.27 s over MI160's 94 s. Two passes handle this: the first is tracked by the median of the last 9 matches, the second starts from its straight-line fit.
+  - Result types:
+    - *dropped*: a note never seen. Not counted when it would last under 2 samples.
+    - *held*: the voice was taken for another note before the note-off.
+    - *release*: taken before the envelope model frees it.
+    - *cut*: the voice halted before both the note-off and the model's end, and stayed idle (MIDI Synth ended the note itself: not a steal).
+- **Harness facts.**
+  - The live mailbox is in bank 3 (a stale copy sits in bank $7F; validate a hit with command 4 and reset the stale copy).
+  - Searching banks 0–1 with gs2-mcp `find_mem` reads the $C0xx soft switches and hangs MSPLAY's polling, so search banks 2–$7F only.
+  - MSPLAY's 60 Hz tick (`lasttick`, 90 bytes before the signature) gives the emulated time.
+- **New MIDI Synth facts** (from MI160's kits and bass):
+  - **Keys below 36 are raised by octaves into 36–47.** Keys 0–10 play 36 up, and bass keys 28 and 31 play one octave up, on both oscillators. (The ERS says the tuning table holds semitones 36–96.)
+  - **A zone takes the keys below its TopKey.** At its TopKey, the next zone's wave plays. ERS p.18 says "greater or equal".
+  - So MI1's kit hits at keys 0–10 play the next zone's sample about 8× too fast. Kit B, for example, gets frequency 933 instead of 117, about 48 KB/s instead of the intended 6 kHz. Most hits end before the next sample, so the kits' "dropped", "cut" and "held" counts below are artefacts of this, not steals. This is a bank bug, to fix in `msbank` (kit keys and TopKeys); it isn't fixed yet.
+  - **Bass notes below key 36 end early.** In MI160, Acou Bass2 voices for keys 28–35 sounded a median 0.03 s (best) against 0.15 s held, while keys 36 and up lasted as the envelope model says (0.17 s median). Every bass "dropped" and "cut" note in MI160 is below key 36: best-thin 18 + 19 of its 83 low notes, best 40 + 39 of 91, against none of the 94–101 notes at 36 and up. MI163 is the same: best-thin 4 + 17 of its 25 low notes, none of the 76 above. The cause isn't known; a faster envelope for folded keys would fit. Raising those notes an octave, with the zone tuned an octave down, is a fix to try.
+- **Steals of pitched notes** (kit artefacts and low-bass cuts left out):
+
+  | song | profile | notes | dropped | held | release | most voices |
+  |---|---|---|---|---|---|---|
+  | MI160 | best-thin | 2419 | 0 | 0 | 0 | 7 |
+  | MI160 | best | 2727 | 191 (Elec Org 2 64, Panpipes 57, Xylophone 52) | 78 (Elec Org 2 37) | 125 (Marimba 49, Panpipes 29, Acou Bass2 22) | 7 |
+  | MI162 | best-thin | 954 | 0 | 0 | 5 (Fretless 2 3) | 7 |
+  | MI162 | best | 1164 | 59 (Xylophone 49) | 48 (Fretless 2 20, BottleBlow 20) | 35 (Fretless 2 15, Vibe 1 10) | 7 |
+  | MI163 | best-thin | 914 | 0 | 0 | 14 (Trombone 1 7; 0.7 s in all) | 7 |
+  | MI163 | best | 969 | 18 (Elec Org 2 10, BottleBlow 6) | 16 (Acou Bass2 7, Elec Org 2 7) | 43 (Marimba 15, BottleBlow 11, Acou Bass2 10) | 7 |
+
+  **So thinning works on the DOC:** best-thin's pitched notes are essentially never stolen (MI163's 14 releases lose 0.05 s each, with a voice free), while best loses hundreds of notes in MI160 and dozens in MI162 and MI163.
+- **Release tails** (note-off to voice free, notes that ended by themselves):
+  - DOC medians: 0.02–0.12 s, p90 at most 0.13 s. Every one is at or below the envelope model's median: e.g. MI160 best-thin Marimba 0.07 against 0.11, Panpipes 0.08 against 0.12; MI162 Vibe 1 0.12 against 0.17; MI163 Trombone 1 0.07 against 0.15.
+  - Every release is level 0 at rate 20–29, and gen 2 is 0/31.
+  - The model overestimates them slightly, so msthin's plans are conservative.
+  - Nothing lingers, so **a faster-release profile isn't warranted.** The only long tail was best's unthinned Kit B (0.15/0.35 s, model 0.07), which `sharp_kits` already cuts in the thinned profiles.
+- **Cost on the IIgs:** none (a measurement only).
 
 ## Open questions
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.
