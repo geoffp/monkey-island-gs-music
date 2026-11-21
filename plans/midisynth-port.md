@@ -191,6 +191,13 @@ Details are in docs/iigs-midisynth.md ("MSPLAY", "Per-song banks") and docs/mt32
   - best averages 0.39 dB closer than single.
   These only pick candidates; nobody has listened yet.
 
+### Resumed 2026-11-20
+- `main` merged in (`d1178c3`). Fixes: `msbank` calls `docsim2.amp_db` (renamed on main), and `just msbanks` takes a build slot (`slotpool.py`). 379 tests pass.
+- `just msdisk` rebuilt `MI.MS.PO` (8 MB). Booted in GSSquared at 7 MHz: the song list appeared, and MI150 played from BEST with its own bank.
+- Still waiting for the listening tests below. Two ideas come after them, as further designs beside `pairs`:
+  - **split pairs:** give a pair's two partials a generator each when their envelopes or pitches differ (17 of MI1's 22 timbres have a pair whose two amp envelopes differ);
+  - **filtered zones:** synth partials as single-cycle waves filtered per key zone, with a bright one-shot handing over to a darker loop (`OscConfig` 3) for the filter sweep (18 of 22 timbres sweep their filter).
+
 ### Listening tests needed (the ground truth; record verdicts in the listening-verdicts memory)
 How: `just msdisk` (if `build/` is gone), then `just emu-ms`. Tab changes folder. Compare each song against its Munt render (`just mt32-wav`) as the reference.
 
