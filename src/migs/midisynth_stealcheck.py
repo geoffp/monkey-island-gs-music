@@ -444,7 +444,7 @@ def _match(order: list[Note], by_start: list[Episode], starts: list[float], gues
 
 @dataclass
 class Steal:
-    kind: str           # dropped, held, release
+    kind: str           # dropped, held, release, cut, restruck
     note: Note
     lost_s: float       # held or release time lost
     busy: int = 0       # voices sounding at the time (the note's own excluded)
@@ -469,7 +469,10 @@ def find_steals(notes: list[Note], eps: list[Episode], clock: Clock, dt: float,
     model frees them, the voice left idle (`cut`: not a steal, MIDI Synth ended the note
     itself), or taken before the envelope model frees them (`release`). `dt` is the sample spacing: a voice can't be seen to end
     closer than that, and an unmatched note that would sound less than 2 dt may simply not
-    have been seen (counted as unseen, not dropped). Notes starting after `end` (emulated
+    have been seen (counted as unseen, not dropped). An unmatched note whose key is still
+    sounding on a voice that starts its envelope again at the note's time (generator 1's
+    volume jumps up) is `restruck`: MIDI Synth played it on that voice, which the matching
+    can't tell from the old note (same frequency and wave). Notes starting after `end` (emulated
     seconds, the log's end) aren't judged. Returns (steals, unseen)."""
     owner = {id(n.ep): n for n in notes if n.ep is not None}
     live = [e for e in eps if not e.blip]
@@ -489,6 +492,9 @@ def find_steals(notes: list[Note], eps: list[Episode], clock: Clock, dt: float,
         if t_on > end - 0.2:
             continue
         if n.ep is None:
+            if _restruck(n, t_on, live, owner, dt):
+                out.append(Steal("restruck", n, 0.0, *load(t_on, n)))
+                continue
             life = min(n.off if n.off is not None else n.free, n.free) - n.on
             if life < 2 * dt:
                 unseen += 1
@@ -506,6 +512,20 @@ def find_steals(notes: list[Note], eps: list[Episode], clock: Clock, dt: float,
         elif n.ep.ended_by == "restart" and (n.off is None or gone >= n.off - 2 * dt):
             out.append(Steal("release", n, n.free - gone, *load(t_gone, n)))
     return out, unseen
+
+
+RESTRIKE_RISE = 4       # a volume register rise this big between two samples restarts an envelope
+
+
+def _restruck(n: Note, t_on: float, live: list[Episode], owner: dict, dt: float) -> bool:
+    for e in live:
+        o = owner.get(id(e))
+        if o is None or o is n or (o.slot, o.key) != (n.slot, n.key) or not e.start < t_on <= e.end + dt:
+            continue
+        if any(abs(t2 - t_on) <= 2 * dt and v2 >= v1 + RESTRIKE_RISE
+               for (_, v1), (t2, v2) in zip(e.vols, e.vols[1:])):
+            return True
+    return False
 
 
 def analyse_rows(rows: list[dict], seq: Sequence, bank: Bank) -> SongResult:
@@ -535,10 +555,14 @@ def tails(res: SongResult) -> dict[int, list[Tail]]:
     """Per slot: released notes whose voice ended by itself (halted) after note-off."""
     out: dict[int, list[Tail]] = {}
     low = 10 ** (LOW_DB / 20)
+    restruck = [s.note for s in res.steals if s.kind == "restruck"]
     for n in res.notes:
         e = n.ep
         if e is None or e.blip or n.off is None or e.ended_by != "halt":
             continue
+        if any((r.slot, r.key) == (n.slot, n.key) and n.on < r.on and res.clock.emu(r.on) <= e.end + res.sample_dt
+               for r in restruck):
+            continue                    # its voice went on to play the re-strike
         t_off = res.clock.emu(n.off)
         if e.end < t_off:
             continue
@@ -558,21 +582,33 @@ def release_rates(bank: Bank, slot: int) -> str:
     return f"{gen(0)} | {gen(GEN2_ENVELOPE)}"
 
 
+QUIET_DB = -20             # a voice taken this far below its peak lost only a near-silent tail
+
+
+def _quiet_when_taken(s: Steal) -> bool:
+    e = s.note.ep
+    return bool(e is not None and e.vols and e.peak and e.vols[-1][1] <= e.peak * 10 ** (QUIET_DB / 20))
+
+
 def report(res: SongResult, bank: Bank, label: str) -> list[str]:
     name = lambda slot: bank.instruments[slot].name or f"slot {slot}"
     matched = sum(1 for n in res.notes if n.ep is not None)
     lines = [f"{label}: {len(res.notes)} notes, {matched} matched to DOC voices, {res.unseen} too short to see; "
              f"clock offset {res.clock.points[0][1]:.3f} to {res.clock.points[-1][1]:.3f} s; sampled every {res.sample_dt * 1000:.0f} ms; "
              f"most voices at once {res.max_voices}"]
-    for kind in ("dropped", "held", "release", "cut"):
+    for kind in ("dropped", "held", "release", "cut", "restruck"):
         ss = [s for s in res.steals if s.kind == kind]
         by_inst: dict[str, int] = {}
         for s in ss:
             by_inst[name(s.note.slot)] = by_inst.get(name(s.note.slot), 0) + 1
         inst = ", ".join(f"{k} {v}" for k, v in sorted(by_inst.items(), key=lambda kv: -kv[1]))
         full = sum(1 for s in ss if s.busy >= VOICES - 1)
-        lines.append(f"  {'cut short, voice left idle' if kind == 'cut' else 'steals ' + kind}: {len(ss)}" + (f" ({inst}; {sum(s.lost_s for s in ss):.1f} s lost; "
-                                                     f"{full} with all other voices busy)" if ss else ""))
+        quiet = sum(1 for s in ss if _quiet_when_taken(s))
+        title = {"cut": "cut short, voice left idle", "restruck": "re-struck on its own voice (not a steal)"}
+        lines.append(f"  {title.get(kind, 'steals ' + kind)}: {len(ss)}" + (f" ({inst}; {sum(s.lost_s for s in ss):.1f} s lost; "
+                                                     f"{full} with all other voices busy"
+                                                     + (f"; {quiet} below {QUIET_DB} dB of their peak when taken" if kind in ("held", "release") else "")
+                                                     + ")" if ss else ""))
         for s in sorted(ss, key=lambda s: s.note.on)[:15]:
             n = s.note
             lines.append(f"    {n.on:7.2f} s slot {n.slot:2d} key {n.key:3d} vel {n.vel:3d} {name(n.slot):<14} "

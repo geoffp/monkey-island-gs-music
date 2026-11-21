@@ -87,3 +87,16 @@ def test_a_held_note_taken_by_another_is_a_steal_and_a_missing_one_is_dropped():
     res = analyse_rows(rows, s, BANK)
     kinds = sorted((st.kind, st.note.key) for st in res.steals)
     assert kinds == [("dropped", 74), ("held", 60)]
+
+
+def test_a_restrike_played_on_its_own_voice_is_not_dropped():
+    s = seq([(0, 60, 0.5, 1.0), (0, 60, 1.0, 1.5), (0, 64, 0.6, 0.9)])
+    # key 60 struck again at 1.0: MIDI Synth restarts it on the same voice (same frequency),
+    # seen only as its volume jumping back up
+    rows = log(2, {0: [(0.5, 1.5, 60)], 1: [(0.6, 0.9, 64)]})
+    for r in rows:
+        if 0.5 <= r["t"] < 1.5:
+            r["o"][0][2] = r["o"][1][2] = round(100 - 80 * ((r["t"] - 0.5) % 0.5) / 0.5)
+    res = analyse_rows(rows, s, BANK)
+    assert [(st.kind, st.note.key) for st in res.steals] == [("restruck", 60)]
+    assert not any(t.busy_s > 0.3 for v in tails(res).values() for t in v)   # the voice's restrike isn't a tail

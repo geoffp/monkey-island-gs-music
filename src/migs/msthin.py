@@ -15,6 +15,12 @@ envelopes (as midisynth_voices does) and frees voices itself, with the NTP build
    MIDI Synth can't do itself. In NTP's order: a release already silent, then one from a
    part with more than `PROTECT` notes sounding (a chord loses one voice of many; a bass line
    or a solo keeps its tail), then the quietest, then the one nearest its end.
+   2a. **MIDI Synth's lag:** on the DOC, MIDI Synth sometimes steals a voice although the
+   envelope model freed one a few ms earlier (stealcheck, 2026-11-21: mostly short Kit A hits
+   and kit hits ended by their own re-strike). So a voice free for less than `FREE_LAG_S`
+   still counts; at an eighth voice its note-off moves `FREE_LAG_S` earlier,
+   cutting only the last of a tail that is nearly over, or, if it can't, it counts as free.
+   It never causes a drop or a held note's end by itself.
 3. **Nothing releasing: the new note is dropped,** unless it belongs to a small part (its
    slot has at most `PROTECT` notes sounding, itself included) or is a drum. Then a held note
    of another part ends early instead, never a line's or a drum's: one from a part of more
@@ -48,6 +54,7 @@ SILENT = 2                  # an envelope level (of 127, x velocity) this low co
 LINE_SHARE = 0.85           # (report) a slot is a line when this share of its notes start alone...
 LEGATO_S = 0.06             # ...not counting a note that ends within this of the next one's start
 MARGIN_S = 0.01             # free a voice this long before the note-on (MIDI Synth ticks 5 ms)
+FREE_LAG_S = 0.02           # a voice this recently free may still be busy to MIDI Synth (rule 2a)
 
 
 def envelope_level(e: bytes, held: float, at: float) -> float:
@@ -97,6 +104,7 @@ class _Note:
 class ThinReport:
     notes: int = 0
     restruck: int = 0                                           # notes ended by their key struck again
+    lag_cut: int = 0                                            # nearly free voices ended earlier (rule 2a)
     dropped: dict[str, int] = field(default_factory=dict)       # role -> notes dropped
     released: dict[str, int] = field(default_factory=dict)      # role -> releases cut short
     held_cut: dict[str, int] = field(default_factory=dict)      # role -> held notes ended early
@@ -105,7 +113,7 @@ class ThinReport:
     def line(self) -> str:
         fmt = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda kv: -kv[1])) or "none"
         n = lambda d: sum(d.values())
-        return (f"{self.notes} notes; re-struck {self.restruck}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
+        return (f"{self.notes} notes; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
                 f"releases cut {n(self.released)} ({fmt(self.released)}); "
                 f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
 
@@ -182,7 +190,8 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
 
 
 def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = frozenset(),
-         voices: int = VOICES, drum_seconds: dict | None = None) -> tuple[Sequence, ThinReport]:
+         voices: int = VOICES, drum_seconds: dict | None = None,
+         free_lag: float = FREE_LAG_S) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
     With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`)."""
     tick_s = 30 / (96 * seq.tempo)
@@ -236,9 +245,25 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
     first = {"line": 0, "drum": 1, "top": 2, "bottom": 3, "inner": 4}     # at one tick, the bass and tune first
     for n in sorted((n for n in notes if not n.dropped), key=lambda n: (n.on, first[n.role])):
         t = n.on * tick_s
-        active = [a for a in active if not a.dropped and free_t[id(a)] > t]
+        active = [a for a in active if not a.dropped and free_t[id(a)] > t - free_lag]
         part = lambda a: sum(1 for b in active if b.slot == a.slot)
         while len(active) >= voices:
+            # rule 2a: a voice whose envelopes reached 0 only just now may not be free to MIDI
+            # Synth yet: end it `free_lag` earlier (a near-silent tail), or if it can't, take the risk
+            near = [a for a in active if free_t[id(a)] <= t]
+            if near:
+                cut = [(a, x) for a in near for x in [latest_off(a, t - free_lag)]
+                       if x is not None and x > a.on]
+                if cut:
+                    a, x = min(cut, key=lambda ax: (level(ax[0], t - free_lag), -ax[1]))
+                    rep.lag_cut += 1
+                    a.new_off = x
+                    old, free_t[id(a)] = free_t[id(a)], env_free(a, x)
+                    rep.cut_seconds += old - free_t[id(a)]
+                else:
+                    a = min(near, key=lambda a: free_t[id(a)])
+                active.remove(a)
+                continue
             # a line plays one note at a time: its previous note, still held (legato), ends here
             prev = [(a, x) for a in active if n.role == "line" and a.slot == n.slot
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None and x > a.on]

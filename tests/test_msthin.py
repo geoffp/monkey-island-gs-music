@@ -172,3 +172,28 @@ def test_every_thinned_note_off_follows_its_note_on():
             assert sounding.get(k), "note-off with nothing sounding"
             sounding[k] = False
     assert report(s, b).peak <= 7
+
+
+def test_a_voice_only_just_free_ends_a_little_earlier_for_midi_synths_lag():
+    # 7 QUICK notes end (silent at once) at tick 480; an 8th note 1 tick later: the model has
+    # them free, but MIDI Synth may not yet, so one of them ends FREE_LAG_S earlier
+    items = [x for k in range(60, 67) for x in (on(0, k), off(480, k))]
+    items += [on(481, 72, slot=1), off(960, 72, slot=1)]
+    s, rep = thin(seq(items), bank())
+    assert keys_kept(s) == [*range(60, 67), 72] and not rep.dropped and not rep.held_cut
+    assert rep.lag_cut == 1
+    assert sorted(i.time for i in s.items if i.status == 0x80)[0] <= 481 - 4     # 20 ms = 3.8 ticks
+    # ...and with a voice free well before (a note that ended 0.1 s earlier), nothing changes
+    items = [x for k in range(60, 66) for x in (on(0, k), off(480, k))] + [on(0, 66), off(461, 66)]
+    items += [on(481, 72, slot=1), off(960, 72, slot=1)]
+    s, rep = thin(seq(items), bank())
+    assert rep.lag_cut == 0 and not rep.released
+
+
+def test_midi_synths_lag_never_drops_a_note_or_ends_a_held_one():
+    # 6 notes held on; a 7th ends at tick 480; the next note at 481 finds it barely free. Its
+    # note can't end early enough (it started at 479), so the risk is taken: nothing is dropped.
+    items = [x for k in range(60, 66) for x in (on(0, k), off(1920, k))]
+    items += [on(479, 70, slot=2), off(480, 70, slot=2), on(481, 72, slot=1), off(960, 72, slot=1)]
+    s, rep = thin(seq(items), bank())
+    assert 72 in keys_kept(s) and 70 in keys_kept(s) and not rep.dropped and not rep.held_cut
