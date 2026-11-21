@@ -29,6 +29,13 @@ WAVELISTS = 8                       # per generator
 BANK_HEADER_SIZE = 0x400
 BANK_NAMES_AT = 0x300
 
+# Keys MIDI Synth plays as they are (its tuning table holds keys 36-96, ERS 23). Measured on
+# the DOC (2026-11-21, `just midisynth-keytest`, docs/iigs-midisynth.md "Measured: keys outside
+# 36-96 and TopKeys"): a key below 36 sounds raised by octaves into 36-47, a key above 96
+# lowered by octaves into 85-96, and below 36 every decay segment of the envelope is instant
+# (a note with sustain 0 ends at once). The zone is still chosen by the key as sent.
+KEY_LOW, KEY_HIGH = 36, 96
+
 WAVE_HEADER_SIZE = 0x900
 WAVE_ENTRIES_AT, WAVE_ENTRY_SIZE, MAX_WAVES = 0x100, 32, 64
 DOC_RAM = 0x10000
@@ -217,16 +224,37 @@ class Instrument:
                 for i in range(WAVELISTS)]
 
     def zones(self) -> list[tuple[int, int, Wavelist]]:
-        """Active key zones (lo, hi, wavelist), per MIDI Synth's first-match TopKey scan: a
-        wavelist whose TopKey is below the zone start is never reached."""
+        """Active key zones (lo, hi, wavelist), per MIDI Synth's first-match TopKey scan
+        (`zone_index`): a zone takes the keys *below* its TopKey, and a wavelist whose TopKey
+        isn't above the zone start is never reached."""
         zones, lo = [], 0
         for wl in self.gen1_wavelists():
-            if wl.top_key >= lo:
-                zones.append((lo, wl.top_key, wl))
-                lo = wl.top_key + 1
-            if lo > 127:
-                break
+            if wl.top_key > lo:
+                zones.append((lo, wl.top_key - 1, wl))
+                lo = wl.top_key
         return zones
+
+    def zone_index(self, key: int) -> int | None:
+        """The wavelist MIDI Synth plays `key` from: the first whose TopKey is greater than
+        the key (None: silent). ERS p.18 says "greater or equal", but on the DOC a note at a
+        zone's TopKey plays the next zone's wave (2026-11-21: MI160's kits; COMBO's kit zones
+        by ear, docs/iigs-midisynth.md "Drum kits")."""
+        return top_key_zone([wl.top_key for wl in self.gen1_wavelists()], key)
+
+
+def top_key_zone(top_keys: list[int], key: int) -> int | None:
+    """Index of the first TopKey greater than `key` (Instrument.zone_index), or None."""
+    return next((i for i, top in enumerate(top_keys) if top > key), None)
+
+
+def played_key(key: int) -> int:
+    """The key whose pitch MIDI Synth gives `key`: keys outside KEY_LOW-KEY_HIGH move by
+    octaves into it (below: into 36-47; above: into 85-96)."""
+    while key < KEY_LOW:
+        key += 12
+    while key > KEY_HIGH:
+        key -= 12
+    return key
 
 
 def envelope(attack=(127, 31), decay1=(127, 31), decay2=(127, 31), sustain=127, decay3_rate=31,

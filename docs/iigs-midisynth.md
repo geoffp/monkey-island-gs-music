@@ -124,7 +124,8 @@ All are version 1.00, owner `SynthLAB`, header `$1D2`, 96 ticks per beat, every 
 
 **WavelistRec** (16 bytes) [ERS 18–23]:
 - Field order: TopKey, OscConfig, Stereo, Detune, WaveAddrA, WaveSizeA, VolumeA, OctaveA, SemitoneA, FineTuneA, then the same six fields for oscillator B.
-- **TopKey selection:** the 8 Gen-1 wavelists are scanned in order, and the first with `TopKey >= note` is used. The same-numbered Gen-2 wavelist is used with it. A note above every TopKey is **silent**. This is how multi-sampled instruments and **drum kits** (different samples per key zone) work.
+- **TopKey selection:** the 8 Gen-1 wavelists are scanned in order, and the first with `TopKey >= note` is used, the ERS says. **On the DOC it's the first with `TopKey > note`** (measured 2026-11-21, "Measured: keys outside 36–96 and TopKeys" below): a zone takes the keys below its TopKey, and a note at a TopKey plays the next zone. The same-numbered Gen-2 wavelist is used with it. A note at or above every TopKey is **silent** (so key 127 always is). This is how multi-sampled instruments and **drum kits** (different samples per key zone) work.
+- **Keys outside 36–96 aren't played as sent** (measured, same section): their pitch moves by octaves into range, and below 36 the envelope's decays are instant.
 - **OscConfig:**
 
 | value | oscillator A | oscillator B |
@@ -184,6 +185,7 @@ The `num_inst` byte doesn't always match the number of named slots: COMBO says 9
 - **Rhythm:** GM drum keys are remapped to keys inside the kit's zones (`[banks.X.drums]`); unmapped keys are dropped.
 - **Kept:** notes, CC7, CC64, pitch bend. **Dropped:** program change, pan, reverb, modulation, SysEx. `c_volume[slot]` = the first CC7 value.
 - **Timing:** source ticks are kept and the tempo chosen to match (MI1: tempo 75). Other sources fall back to rescaling to 96 per quarter.
+- **Keys:** with the shared MI1 bank, a slot's notes move by `[key_shift]` from `MI1.map.toml` (mt32bank works it out over every song, so the notes stay in 36–96; its tuning follows). Per-song banks do the same per song (`mskeys.fit_keys` in msbank). See "Measured: keys outside 36–96 and TopKeys".
 - **Reports:** peak polyphony vs. the 7 voices; channels sharing a slot (they share CC7 volume and can cut each other's notes); notes outside the instrument's key zones, which play silent (none for MI1/COMBO).
 - **Stock-bank limits:** COMBO has no organ, choir, strings, pad or piano. Those are mapped to Synth Lead or Dx Marimba for now; a custom MI bank is the real fix.
 
@@ -203,11 +205,11 @@ The `num_inst` byte doesn't always match the number of named slots: COMBO says 9
 
 ## Drum kits [DATA]
 - A kit is an ordinary instrument whose Gen-1 TopKey zones each play a different one-shot sample (`OscConfig` 2). **Within a zone the sample is pitched by the key**, so each zone has a narrow range of keys where it sounds right.
-- Stock kit zones (Gen 1):
+- Stock kit zones (Gen 1), as TopKeys + 1 under the ERS's rule (on the DOC each zone ends one key lower, and the next starts at the TopKey: COMBO Drum Kit 1 is Kick 0–47, Snare 48–55, Toms 56–71, Cymbal 72–77, Hi-hat 78–83, Rim 84–126):
   - COMBO Drum Kit 1: Kick 0–48, Snare 49–56, Toms 57–72, Cymbal 73–78, Hi-hat 79–84, Rim 85–127.
   - COMBO Drum Kit 2: Toms 0–48 (+ Kick on B), Snare 49–56, Rim/Toms 57–72, Cymbal 73–78, Hi-hat 79–84, Cymbal/Rim 85–127.
   - SYNTH Drum Kit 3: Kick 2 0–48, Snare 2 49–56, Toms 2 57–72, Clap 73–78, Hi-hat 2 79–96.
-- **Apple's own kit usage** (`SYNTH.SEQ`, channel 0 = Drum Kit 3, note-on counts): 43 ×120 (kick), 52 ×123 (snare), 60 ×6 (tom), 77 ×30 (clap), 85 ×291, 87 ×162, 89 ×3 (hi-hat). These are the best-known-good keys.
+- **Apple's own kit usage** (`SYNTH.SEQ`, channel 0 = Drum Kit 3, note-on counts): 43 ×120 (kick), 52 ×123 (snare), 60 ×6 (tom), 77 ×30 (clap), 85 ×291, 87 ×162, 89 ×3 (hi-hat). These are the best-known-good keys. **All are 36 or above**, and none is at a TopKey (48, 56, 72, 78, 96); 77 is the top key of the clap zone under the DOC's rule (73–78 by the ERS, 72–77 on the DOC).
 - The stock kits have no conga, bongo, claves, cabasa or agogo samples. MI1 uses those heavily: side stick 676 hits, congas 1207, claves 422, cabasa 188.
 - **COMBO Drum Kit 1 by ear** (user audition of `AUDIT00.SEQ`, 2026-11-06; raw notes in `docs/midisynth-drum-audition-notes.md`). Audition key = 28 + (measure − 2) × 4 + (beat − 1).
 
@@ -221,7 +223,7 @@ The `num_inst` byte doesn't always match the number of named slots: COMBO says 9
   | closed hat (re-listen) | 16:1 | 84 | 79–84 "Hi-hat" (top) |
   | unrecognisable | 16:2–20 | 85–103 | 85–127 "Rim" |
 
-  - The zone boundaries match the decoded TopKeys to within a key, which is about the resolution of measure-level notes.
+  - The zone boundaries are exactly one key below the decoded TopKeys + 1: key 48 was already a snare, 56 a tom, 72 the ride, 78 the open hat. That is the DOC's rule (a zone takes the keys below its TopKey), found on 2026-11-21; at the time it read as "to within a key". So the "closed hat" at 84 is the bottom key of the Rim zone, not the top of the Hi-hat zone. (The COMBO drum map in midisynth.toml keeps key 84 for closed hats: it's what was heard.)
   - **Hats:** the "Hi-hat" zone is open hat for most of its range and closed hat at its top key (84). That matches Apple playing hats near the top of the zone (85–89 on Kit 3). **The kit has no crash** (the top of the ride/"Cymbal" zone, 78, stands in) and no rim/side stick (the "Rim" zone, 85+, is unusable).
   - Drum Kit 2 (`AUDIT09.SEQ`) hasn't been auditioned yet.
 - `just midisynth-drum-audition` builds `AUDITnn.SEQ` (nn = kit slot). It plays one hit per beat across a key range, so synthLAB's measure:beat counter identifies the key. `build/monkey/seq/AUDITnn.txt` lists measure:beat → key.
@@ -293,7 +295,8 @@ Measured in GSSquared by playing `/synthLAB/Tune/TUNE.SEQ` and sampling the Enso
   - **Munt quirk:** `mt32emu-smf2wav` drops leading silence, so a note scheduled at 0.5 s starts at 0.0 s in the WAV. The note-off is therefore at onset + hold. (Getting this wrong first gave release rates of 13 s and notes that rang on after Stop.)
   - **Release is capped short** (rate ≥ 20, ≈0.18 s full scale): stopping playback (All Notes Off) sends every voice to Release 1, and long tails cause voice stealing (see "Voice pressure"). Envelope levels are averaged over ±50 ms (the organ tremolo misled single-point reads).
 - **Drum zone** = a one-shot (OscConfig 2). Its sample rate is chosen so the trimmed sound fills its power-of-two wave (6 kHz floor; longer sounds are cut, with a fade). Keys that share a sample (toms, hi/lo bongo, conga, agogo) are pitched by an offset measured from the Munt renders (log-frequency spectrum correlation).
-- **Kit key layout:** a wave is only in tune where its tuning fits octaves 0–6. Higher keys need faster playback, so slow, small waves need low keys: `max key = 69 + 12 × (log2(rate/B0) − (size − res) + 4)`. Zones are laid out in order of that limit, which puts the drums on keys 0–23.
+- **Kit key layout:** a wave is only in tune where its tuning fits octaves 0–6. Higher keys need faster playback, so slow, small waves need low keys: `max key = 69 + 12 × (log2(rate/B0) − (size − res) + 4)`. Zones are laid out in order of that limit, **from key 36 up** (`mt32bank.kit_layout`, since 2026-11-21), each zone's TopKey one above its highest key. A wave too slow for its home key is resampled faster, so it holds less of its sound: in MI1's shared bank Bongo (6000 → 7266 Hz), Mute Conga (6000 → 7698) and Closed Hat (6901 → 8156), all 1 KB single-cycle-mode waves.
+  - **Until 2026-11-21 the drums sat on keys 0–23,** with each TopKey at a zone's top key. On the DOC that was doubly wrong: a key below 36 sounds 1–3 octaves higher, and a hit at a zone's TopKey plays the next zone's wave. So MI1's kit hits played the wrong sample, mostly about 36 semitones (8×) too fast, and their decays were instant ("Measured: keys outside 36–96 and TopKeys").
 - **Budget (first build):** 237 of 238 pages (pages $00–$01 metronome, 16 reserved). Melodic ≈ 34 KB, drums ≈ 26 KB, plus one silence page used by the muted Generator-2 oscillators.
 
 ## Stock instruments: how they use the 4 oscillators [DATA] (2026-11-13)
@@ -382,7 +385,7 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - **Drum hits last their own samples** (`msbank.sharp_kits` + `drum_seconds`). A kit has one envelope, which decays over its longest sample at the same rate as its release. So every hit held its voice that long, and a note-off couldn't shorten it. With thinning, kits stop at note-off (release rates 31), and each hit's note-off falls where its own zone's sample ends.
 - **Line** = a slot where at least 85% of notes start alone, ignoring overlaps under 60 ms. Without that allowance MI162's bass counted as alone at only 36% of its notes, not 96%.
 - **MI1, estimated (2026-11-21):** every song stays within 7 voices. Before thinning, 0–35% of each song's length was over the limit. Notes dropped: 0–5% in most songs. MI160 drops 308 of 2727, mostly inner (175) and bottom (88) chord notes, plus 19 bass notes. MI162 drops 210 of 1164, including 92 drum hits; its rhythm part alone reaches 7 notes at once.
-- **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet. On the emulated DOC it doesn't steal pitched notes in MI160, MI162 or MI163 ("Measured: steals and release tails on the DOC").
+- **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet. On the emulated DOC it doesn't steal pitched notes in MI160, MI162 or MI163 ("Measured: steals and release tails on the DOC"); since the key fixes of 2026-11-21 its kits sound longer and it loses a few short pieces of held notes (same section).
 - **Cost on the IIgs:** fewer notes for MIDI Synth to play, so no extra CPU.
 
 ## Stereo (`stereo = true`, profile `best-stereo`, 2026-11-20)
@@ -442,9 +445,9 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - **New MIDI Synth facts** (from MI160's kits and bass):
   - **Keys below 36 are raised by octaves into 36–47.** Keys 0–10 play 36 up, and bass keys 28 and 31 play one octave up, on both oscillators. (The ERS says the tuning table holds semitones 36–96.)
   - **A zone takes the keys below its TopKey.** At its TopKey, the next zone's wave plays. ERS p.18 says "greater or equal".
-  - So MI1's kit hits at keys 0–10 play the next zone's sample about 8× too fast. Kit B, for example, gets frequency 933 instead of 117, about 48 KB/s instead of the intended 6 kHz. Most hits end before the next sample, so the kits' "dropped", "cut" and "held" counts below are artefacts of this, not steals. This is a bank bug, to fix in `msbank` (kit keys and TopKeys); it isn't fixed yet.
-  - **Bass notes below key 36 end early.** In MI160, Acou Bass2 voices for keys 28–35 sounded a median 0.03 s (best) against 0.15 s held, while keys 36 and up lasted as the envelope model says (0.17 s median). Every bass "dropped" and "cut" note in MI160 is below key 36: best-thin 18 + 19 of its 83 low notes, best 40 + 39 of 91, against none of the 94–101 notes at 36 and up. MI163 is the same: best-thin 4 + 17 of its 25 low notes, none of the 76 above. The cause isn't known; a faster envelope for folded keys would fit. Raising those notes an octave, with the zone tuned an octave down, is a fix to try.
-- **Steals of pitched notes** (kit artefacts and low-bass cuts left out):
+  - So MI1's kit hits at keys 0–10 play the next zone's sample about 8× too fast. Kit B, for example, gets frequency 933 instead of 117, about 48 KB/s instead of the intended 6 kHz. Most hits end before the next sample, so the kits' "dropped", "cut" and "held" counts below are artefacts of this, not steals. This was a bank bug, fixed the same day (next section).
+  - **Bass notes below key 36 end early.** In MI160, Acou Bass2 voices for keys 28–35 sounded a median 0.03 s (best) against 0.15 s held, while keys 36 and up lasted as the envelope model says (0.17 s median). Every bass "dropped" and "cut" note in MI160 is below key 36: best-thin 18 + 19 of its 83 low notes, best 40 + 39 of 91, against none of the 94–101 notes at 36 and up. MI163 is the same: best-thin 4 + 17 of its 25 low notes, none of the 76 above. The cause, found the same day with `just midisynth-keytest`: below key 36 MIDI Synth runs every decay segment instantly, and Acou Bass2 has sustain 0 (next section). Fixed by moving such slots up by octaves with their tuning down (`mskeys`).
+- **Steals of pitched notes, before the key fixes** (kit artefacts and low-bass cuts left out):
 
   | song | profile | notes | dropped | held | release | most voices |
   |---|---|---|---|---|---|---|
@@ -456,12 +459,43 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
   | MI163 | best | 969 | 18 (Elec Org 2 10, BottleBlow 6) | 16 (Acou Bass2 7, Elec Org 2 7) | 43 (Marimba 15, BottleBlow 11, Acou Bass2 10) | 7 |
 
   **So thinning works on the DOC:** best-thin's pitched notes are essentially never stolen (MI163's 14 releases lose 0.05 s each, with a voice free), while best loses hundreds of notes in MI160 and dozens in MI162 and MI163.
+- **After the key fixes** (banks rebuilt with `just msbanks`, same run of `just midisynth-stealcheck "160 162 163" "best-thin best-real best"`, 17 ms sampling):
+
+  | song | profile | notes | matched | kit hits matched | bass dropped + cut | dropped | held | release |
+  |---|---|---|---|---|---|---|---|---|
+  | MI160 | best-thin | 2419 | 2398 (before 1864) | 823 of 823 | 0 of 177 (before 18 + 19) | 0 | 8 (Panpipes 4, Xylophone 3) | 19 (Marimba 10) |
+  | MI162 | best-thin | 954 | 946 (before 771) | 513 of 521 | 0 of 106 | 8 (Kit B) | 6 (Xylophone 5) | 9 |
+  | MI163 | best-thin | 914 | 905 (before 851) | 211 of 215 | 0 of 101 (before 4 + 17) | 4 (Kit B) | 0 | 22 (BottleBlow 10) |
+  | MI160 | best-real | 2419 | 2400 | 823 of 823 | 0 of 177 | 0 | 6 | 20 |
+  | MI162 | best-real | 954 | 946 | 513 of 521 | 0 of 106 | 8 (Kit B) | 4 | 6 |
+  | MI163 | best-real | 914 | 904 | 211 of 215 | 0 of 101 | 4 (Kit B) | 0 | 23 |
+  | MI160 | best | 2727 | 2534 | 811 of 824 | 11 of 192 | 190 | 264 | 483 |
+
+  - "Kit hits matched": the hit's voice played its own zone's wave at the planned frequency. Before, most kit hits played the next zone's wave, too fast (best-thin: 221, 183 and 54 kit hits never seen as planned, 27, 135 and 117 cut).
+  - Bass = Acou Bass2, Fretless 2, Elec Bass1. No bass note is dropped or cut early in the thinned profiles any more.
+  - The thinned profiles' remaining steals are small: held notes lose 0.07–0.44 s (most with only 2–5 other voices busy), releases 0.04–0.13 s. Kit B drops 8 hits in MI162 and 4 in MI163, all with every other voice busy.
+  - Kit hits now ring 0.2 s on the DOC (they used to end at once, their decays being instant), so they hold voices longer. That is why unthinned `best` steals more than before (MI160: 264 held against 78, 483 releases against 125); `best` was never meant to avoid steals.
+  - Not heard yet.
 - **Release tails** (note-off to voice free, notes that ended by themselves):
   - DOC medians: 0.02–0.12 s, p90 at most 0.13 s. Every one is at or below the envelope model's median: e.g. MI160 best-thin Marimba 0.07 against 0.11, Panpipes 0.08 against 0.12; MI162 Vibe 1 0.12 against 0.17; MI163 Trombone 1 0.07 against 0.15.
   - Every release is level 0 at rate 20–29, and gen 2 is 0/31.
   - The model overestimates them slightly, so msthin's plans are conservative.
   - Nothing lingers, so **a faster-release profile isn't warranted.** The only long tail was best's unthinned Kit B (0.15/0.35 s, model 0.07), which `sharp_kits` already cuts in the thinned profiles.
 - **Cost on the IIgs:** none (a measurement only).
+
+## Measured: keys outside 36–96 and TopKeys (2026-11-21)
+`just midisynth-keytest` (`src/migs/midisynth_keytest.py`) plays `KEYTEST.SEQ` from MI160's `best-thin` bank (built before the fixes below) on a small MSPLAY disk in GSSquared v1.1.0 at 7.159 MHz, sampling the oscillators as the steal check does. Each step is one note alone, or a low bass note with a kit hit or an organ note at the same time.
+- **Pitch: keys below 36 rise by octaves into 36–47, keys above 96 fall by octaves into 85–96.** Elec Org 2 (frequency register 65 at key 36): key 20 gave 104 (key 44), 24 gave 65 (36), 28 gave 82 (40), 35 gave 124 (47); key 96 gave 2104, 100 gave 1325 (88), 108 and 120 gave 2104 (96). That is the ERS's tuning table range (semitones 36–96, p.23), which MIDI Synth doesn't extend.
+- **Below key 36 every decay segment is instant.** The organ's first samples went 23 → 56 → 47 (its sustain) at keys 20–35, against 23 → 62 → 61 → 58 → … → 47 over 0.25 s at 36 and above. Attacks and releases were normal. A sound with sustain 0 therefore ends as soon as its attack peaks: Acou Bass2 (decays 56/18, 35/7, sustain 0) at keys 24, 28, 31 and 35 was seen in one sample only, at 36, 38, 40 and 43 for 0.32–0.33 s. Kit hits at keys 0–12 lasted one sample; Kit B at 36 lasted 0.10 s. **This was the "low bass ends early" of the steal check**: no other note was involved (the bass alone ended early; with a kit hit or an organ note at the same time it was no different). Keys above 96 decay normally.
+- **A zone takes the keys below its TopKey.** Kit A (TopKeys 0, 8, 9, 127; pages $04, $68, $6C, $02): keys 0, 1 and 7 played page $68, key 8 page $6C, keys 9–11 page $02. So the zone is chosen by the key as sent (not the raised one) with `TopKey > key`; ERS p.18 says `>=`. The COMBO audition by ear (`Drum kits`) agrees exactly.
+- **A freed voice** gets $FF written to its oscillators' frequency high bytes (e.g. 409 → $FF99) as they halt. `midisynth_stealcheck` no longer counts that change as a note (`FREED_FREQ`).
+- **The fixes** (bugs in our banks, so every profile built by `msbank` and `mt32bank` changes; no trial):
+  - **Kits** (`mt32bank.kit_layout`): zones from key 36 up, each TopKey one above its zone's highest key ("Kit key layout" in "Custom MT-32 bank"). A 1 KB wave that is too slow for its key there is resampled faster (MI1's per-song banks: Bongo, Mute Conga and Closed Hat, 6000–6901 → 6474–7698 Hz).
+  - **Melodic notes** (`src/migs/mskeys.py`, `tests/test_mskeys.py`): a slot whose notes leave 36–96 moves by whole octaves, its notes up and its tuning (the octave field of every wavelist, both generators) down, so every note keeps its pitch; the shift leaves the fewest notes outside. Per-song banks shift per song (MI1: Acou Bass2 +12 in 9 songs, Fretless 2 and Elec Bass1 +12 in one each); the shared MI1 bank shifts over all songs (Acou Bass +12, `[key_shift]` in `MI1.map.toml`, applied by `mid2seq`). After it no note of any MI1 profile is outside 36–96, and none is silent.
+  - Before the fix the bass below 36 also sounded an octave too high, besides ending at once.
+  - `midisynth_render` (the `best` scores) now takes zones by the DOC's rule. It plays a key's pitch as sent, which is what the shifted sequences now get.
+  - **Cost on the IIgs:** none. Only key numbers, TopKeys, octave fields and (for three waves) sample rates change; no notes or voices are added.
+- The stock COMBO profile (`stock`) isn't fixed: Apple's instruments can't be retuned per song, so its notes below 36 still play an octave up with instant decays.
 
 ## Open questions
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.

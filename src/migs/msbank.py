@@ -29,12 +29,12 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, mt32, mt32rom, msstereo, msthin, msvolume, sounds
+from . import games, mskeys, mt32, mt32rom, msstereo, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
 from .midisynth import INSTRUMENT_SIZE, INSTRUMENTS, Bank, Instrument, WaveBank, wavelist
-from .mt32bank import (FIRST_PAGE, GEN2_OFF, OSC_FREE, OSC_SWAP, Drum, Melodic, _volume, kit_instrument,
+from .mt32bank import (FIRST_PAGE, GEN2_OFF, OSC_FREE, OSC_SWAP, Melodic, _volume, kit_instrument, kit_layouts,
                        sample_drum, sample_melodic)
 from .munt import SR, render
 from .ntpsong import program_of, read_notes
@@ -178,10 +178,7 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     render_note = lambda **kw: render(smf2wav, roms, cache, **kw)
     hold = spec.get("hold_seconds", 2.0)
     melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log) for m in spec["melodic"]}
-    drum_list: list[Drum] = [sample_drum(d, render_note) for d in spec["drum"]]
-    kits: dict[int, list[Drum]] = {}
-    for z in drum_list:
-        kits.setdefault(z.spec["slot"], []).append(z)
+    kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
     waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
              *(z.wave for z in drum_list)]
@@ -198,8 +195,8 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
         programs.update(dict.fromkeys(m["covers"], m["slot"]))
         log(f"    slot {m['slot']:2d} {m['name']:<12} key {m['key']}: "
             + ", ".join(f"gen {i + 1} partials {p.mask:04b} ({p.s.loudness:.3f})" for i, p in enumerate(melodic[m["slot"]])))
-    for slot, zones in kits.items():
-        insts[slot], _, _ = kit_instrument(slot, zones, pages, lambda z: _volume(z.loudness, loudest), silence, drums)
+    for slot, layout in kits.items():
+        insts[slot], _, _ = kit_instrument(slot, layout, pages, lambda z: _volume(z.loudness, loudest), silence, drums)
     drum_seconds = {tuple(drums[c]): z.seconds for z in drum_list for c in z.offsets if c in drums}
     log(f"    DOC RAM: {used} pages of {256 - FIRST_PAGE - reserve}")
     bank = Bank(f"{spec['bank']}.WAV", INSTRUMENTS, insts)
@@ -252,11 +249,10 @@ def stereo_bank(bank: Bank, notes: list, chan_prog: dict, programs: dict[int, in
         bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0])
     for slot, by_key in kit_hits.items():
         inst = bank.instruments[slot]
-        shares, lo = [], 0
-        for wl in inst.gen1_wavelists()[:len(msstereo._used(inst.raw, 0))]:
-            ls = [l for k, v in by_key.items() if lo <= k <= wl.top_key for l in v]
+        shares = []
+        for i in range(len(msstereo._used(inst.raw, 0))):
+            ls = [l for k, v in by_key.items() if inst.zone_index(k) == i for l in v]
             shares.append(sum(ls) / len(ls) if ls else 0.5)
-            lo = wl.top_key + 1
         out[slot] = shares
         bank.instruments[slot] = msstereo.place(inst, shares)
     return out
@@ -298,11 +294,15 @@ def main(argv: list[str] | None = None) -> int:
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
         if args.doc_volume:
             msvolume.remap_bank(bank)
-        (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
-        (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         first = min(programs.values(), default=1)
         bmap = BankMap(name, f"{name}.BNK", KIT_SLOTS[0], first, programs, drums, f"{name}.WAV")
         seq, rep = convert(mido.MidiFile(path), bmap, {}, bank, title=game.song_title(sid))
+        seq, shifts = mskeys.fit_keys(seq, bank, set(KIT_SLOTS))
+        if shifts:
+            print("    keys moved into 36-96 (tuning follows): " + ", ".join(
+                f"{bank.instruments[sl].name.strip()} {sh:+d}" for sl, sh in sorted(shifts.items())))
+        (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
+        (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         if args.thin:
             seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds)
             print(f"    thinned to 7 voices: {trep.line()}")

@@ -64,19 +64,22 @@ class BankMap:
     programs: dict[int, int]        # GM program -> slot
     drums: dict[int, int | list[int]]   # rhythm key -> key in the rhythm slot, or [slot, key]
     wave_file: str = ""
+    key_shift: dict[int, int] = field(default_factory=dict)    # slot -> keys its notes move (mskeys)
 
     @classmethod
     def from_config(cls, name: str, cfg: dict, build_dir: Path) -> BankMap:
         """`map_file` is relative to the game's build directory (build/<game>/)."""
         programs, drums = dict(cfg.get("programs", {})), dict(cfg.get("drums", {}))
+        shifts = {}
         if "map_file" in cfg:                       # generated mapping (e.g. by mt32bank)
             m = tomllib.loads((build_dir / cfg["map_file"]).read_text())
             programs.update(m.get("programs", {}))
             drums.update(m.get("drums", {}))
+            shifts = m.get("key_shift", {})
         return cls(name, cfg["file"], cfg["rhythm_slot"], cfg["fallback_slot"],
                    {int(k): v for k, v in programs.items()},
                    {int(k): v for k, v in drums.items()},
-                   cfg.get("wave_file", ""))
+                   cfg.get("wave_file", ""), {int(k): v for k, v in shifts.items()})
 
     def drum(self, key: int) -> tuple[int, int] | None:
         """(slot, key) for a rhythm key; plain ints mean the rhythm slot."""
@@ -241,6 +244,8 @@ def convert(mf: mido.MidiFile, bank: BankMap, overrides: dict[int, int] | None =
                     rep.drop(f"unmapped drum key {note}")
                     continue
                 slot, note = hit
+            elif slot in bank.key_shift and 0 <= note + bank.key_shift[slot] <= 127:
+                note += bank.key_shift[slot]        # (the bank's tuning follows)
             if _is_note_on(m):
                 rep.notes += 1
                 sounding.add((slot, note))

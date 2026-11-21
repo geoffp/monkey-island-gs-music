@@ -3,7 +3,11 @@
 designs can be scored against Munt (docsim2) before anyone listens.
 
 The model, from docs/iigs-midisynth.md (ERS and measured):
-- the key's zone is the first Gen-1 wavelist with TopKey >= key; Gen 2 uses the same index;
+- the key's zone is the first Gen-1 wavelist with TopKey > key (measured on the DOC; the ERS
+  says >=); Gen 2 uses the same index;
+- the key's pitch is taken as is: MIDI Synth moves keys outside 36-96 by octaves (and runs
+  decays instantly below 36), so our sequences send only keys in that range, with the
+  instrument retuned to match (mskeys.fit_keys), which this models;
 - each oscillator steps through its wave at `midisynth_tuning.bytes_per_second` with the DOC's
   drop-sample stepping (no interpolation), at DOC_RATE; a byte of 0 halts it (the DOC's stop);
 - OscConfig 0: A and B loop; 1: A once while B loops; 2: both once; 3: A once, then B loops
@@ -21,7 +25,7 @@ import numpy as np
 
 from . import midisynth_tuning as dt
 from .docram import DOC_RATE
-from .midisynth import ENVELOPE_SIZE, INSTRUMENT_SIZE, WAVELIST_SIZE, WAVELISTS
+from .midisynth import ENVELOPE_SIZE, INSTRUMENT_SIZE, WAVELIST_SIZE, WAVELISTS, top_key_zone
 
 GEN_SIZE = INSTRUMENT_SIZE // 2
 
@@ -78,7 +82,7 @@ def render_note(inst_raw: bytes, ram: bytes, key: int, hold: float, seconds: flo
     n = int(seconds * DOC_RATE)
     gen1 = inst_raw[:GEN_SIZE]
     wls = [gen1[ENVELOPE_SIZE + i * WAVELIST_SIZE:ENVELOPE_SIZE + (i + 1) * WAVELIST_SIZE] for i in range(WAVELISTS)]
-    zone = next((i for i, wl in enumerate(wls) if wl[0] >= key), None)   # first TopKey >= key
+    zone = top_key_zone([wl[0] for wl in wls], key)     # first TopKey > key
     if zone is None:
         return np.zeros(n)                              # above every TopKey: silent
     out = np.zeros(n)

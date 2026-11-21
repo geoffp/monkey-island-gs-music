@@ -469,6 +469,23 @@ midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
       --card 7=bazfast3 --disk 7:1={{prefix}}.MSVOL.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     uv run midisynth-voltest run --config {{out}}/disks/{{lowercase(prefix)}}-msvol.gs2 --log {{out}}/seq/voltest/doc.jsonl
 
+# Key experiment (src/migs/midisynth_keytest.py): keys below 36, TopKeys and low bass notes
+# played from a song's bank (default MI160 of best-thin), sampled on the emulated DOC
+midisynth-keytest profile="best-thin" song="160": fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.MSKEY.PO"; st="$PWD/{{out}}/disks/mskeystage"
+    rm -rf "$st" "$img" {{out}}/seq/keytest && mkdir -p "$st/KEYTEST"
+    just _ms-system "$st"
+    uv run midisynth-keytest --game {{game}} build --profile {{profile}} --song {{song}}
+    for f in {{out}}/seq/keytest/*; do case "$f" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; *) continue;; esac; cp "$f" "$st/KEYTEST/$(basename "$f")#$t"; done
+    uv run msdisk --game {{game}} "$st"
+    {{fit_image}} "$img" {{prefix}}.MSKEY "$st" '"$cp2" add "$img" *'
+    rm -rf "$st"
+    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-mskey.gs2 --name "{{label}} MIDI Synth key test" --speed {{emu_speed}} \
+      --card 7=bazfast3 --disk 7:1={{prefix}}.MSKEY.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+    uv run midisynth-keytest --game {{game}} run --profile {{profile}} --song {{song}} --config {{out}}/disks/{{lowercase(prefix)}}-mskey.gs2
+
 # Steal check (src/migs/midisynth_stealcheck.py): play songs of per-song MIDI Synth profiles
 # (built by `just msbanks`) in GSSquared, sample the DOC, and report MIDI Synth's voice steals
 # and release tails (sound ids: just midisynth-stealcheck "160 162" "best-thin best")

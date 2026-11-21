@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from migs import midisynth as ms
-from migs.midisynth import (END_OF_SEQ, SEQ_HEADER_SIZE, Bank, Instrument, SeqItem, Sequence, WaveBank, envelope,
+from migs.midisynth import (played_key, END_OF_SEQ, SEQ_HEADER_SIZE, Bank, Instrument, SeqItem, Sequence, WaveBank, envelope,
                             wavelist)
 
 STOCK = Path(__file__).resolve().parents[1] / "vendor" / "synthlab"
@@ -57,11 +57,20 @@ def test_writer_rejects_out_of_order_items_and_bad_tempo():
 
 def test_topkey_zones_follow_first_match_scan():
     # ERS p.18 example: TopKeys 59, 70, 62, 84, 72, 127 -> wavelists 3 and 5 are never used.
+    # On the DOC a zone takes the keys *below* its TopKey (2026-11-21), so key 59 plays wavelist 1.
     raw = bytearray(288)
     for i, top in enumerate([59, 70, 62, 84, 72, 127, 0, 0]):
         raw[16 + i * 16] = top
-    zones = [(lo, hi) for lo, hi, _ in Instrument("t", bytes(raw)).zones()]
-    assert zones == [(0, 59), (60, 70), (71, 84), (85, 127)]
+    inst = Instrument("t", bytes(raw))
+    zones = [(lo, hi) for lo, hi, _ in inst.zones()]
+    assert zones == [(0, 58), (59, 69), (70, 83), (84, 126)]
+    assert [inst.zone_index(k) for k in (0, 58, 59, 70, 84, 126, 127)] == [0, 0, 1, 3, 5, 5, None]
+
+
+def test_keys_outside_36_96_move_by_octaves():
+    # measured on the DOC (just midisynth-keytest): 20 -> 44, 24 -> 36, 28 -> 40, 100 -> 88, 108 and 120 -> 96
+    assert [played_key(k) for k in (0, 7, 20, 24, 28, 35, 36, 60, 96, 97, 100, 108, 120)] == \
+        [36, 43, 44, 36, 40, 47, 36, 60, 96, 85, 88, 96, 96]
 
 
 @pytest.mark.skipif(not (STOCK / "BEE.SEQ").exists(), reason="run `just stock-banks`")
@@ -79,8 +88,8 @@ def test_stock_combo_bank():
     bank = Bank.from_bytes((STOCK / "COMBO.BNK").read_bytes())
     assert bank.wave_name == "Combo.wav"
     assert [i.name for i in bank.instruments[:3]] == ["Drum Kit 1", "Slap Bass", "Synth Lead"]
-    kit = [(lo, hi) for lo, hi, _ in bank.instruments[0].zones()]
-    assert kit == [(0, 48), (49, 56), (57, 72), (73, 78), (79, 84), (85, 127)]
+    kit = [(lo, hi) for lo, hi, _ in bank.instruments[0].zones()]     # TopKeys 48, 56, 72, 78, 84, 127
+    assert kit == [(0, 47), (48, 55), (56, 71), (72, 77), (78, 83), (84, 126)]
 
 
 def test_bank_and_wave_writers_round_trip():
@@ -93,7 +102,7 @@ def test_bank_and_wave_writers_round_trip():
     assert back.wave_name == "T.WAV" and back.instruments[0].name == "Sine"
     assert back.instruments[0].raw == inst.raw and inst.raw[:16] == env
     (lo, hi, wl), = back.instruments[0].zones()
-    assert (lo, hi, wl.addr_a, wl.vol_a, wl.vol_b) == (0, 127, 0x10, 120, 0)   # gen 2 silent copy
+    assert (lo, hi, wl.addr_a, wl.vol_a, wl.vol_b) == (0, 126, 0x10, 120, 0)   # gen 2 silent copy
     ram = bytearray(0x10000)
     ram[0x1000:0x1100] = bytes(range(1, 256)) + b"\x01"
     wraw = WaveBank({0x10: ("Sine", 0)}, bytes(ram)).to_bytes()

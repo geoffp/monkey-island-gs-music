@@ -34,3 +34,45 @@ def test_a_decaying_sound_reaches_zero_by_itself_so_its_voice_frees():
 def test_map_toml_is_what_mid2seq_reads():
     m = tomllib.loads(map_toml("config/games/monkey/mt32sounds.toml", {9: 2, 13: 2}, {36: [0, 40], 38: [0, 42]}))
     assert m["programs"] == {"9": 2, "13": 2} and m["drums"]["38"] == [0, 42]
+    m = tomllib.loads(map_toml("x", {9: 2}, {}, {4: 12}))
+    assert m["key_shift"] == {"4": 12}
+
+
+def _drum(name, size, rate, offsets, seconds=0.2):
+    from migs.docram import Wave
+    from migs.mt32bank import Drum
+    n = 256 << size
+    src = np.sin(np.arange(int(SR * seconds)) * 0.3)
+    return Drum({"name": name, "bytes": n, "slot": 0}, Wave(name, bytes([128]) * n), rate, offsets, 1.0, seconds, src)
+
+
+def test_kit_zones_start_at_key_36_and_take_the_keys_below_their_top_key():
+    # MIDI Synth sounds keys below 36 an octave or more up and runs their decays instantly, and a
+    # zone plays the keys below its TopKey (docs/iigs-midisynth.md "Measured: keys outside 36-96")
+    from migs.midisynth import Bank, Instrument
+    from migs.mt32bank import kit_instrument, kit_layout
+    kick, toms, hat = _drum("Kick", 3, 8000, {36: 0}), _drum("Tom", 3, 8000, {41: -3, 45: 0, 48: 4}), \
+        _drum("Hat", 2, 20000, {42: 0})
+    layout = kit_layout(0, [kick, toms, hat])
+    drums = {}
+    inst, _, _ = kit_instrument(0, layout, {"Kick": 4, "Tom": 12, "Hat": 20}, lambda z: 100, (3, 0, 0, 4, 0, 0), drums)
+    assert min(k for _, k in drums.values()) == 36
+    assert all(36 <= k <= 96 for _, k in drums.values())
+    for rhythm, (_, key) in drums.items():           # every rhythm key lands in its own wave's zone
+        wl = inst.gen1_wavelists()[inst.zone_index(key)]
+        name = {36: "Kick", 41: "Tom", 45: "Tom", 48: "Tom", 42: "Hat"}[rhythm]
+        assert wl.addr_a == {"Kick": 4, "Tom": 12, "Hat": 20}[name], rhythm
+    assert len({inst.zone_index(k) for _, k in drums.values()}) == 3
+
+
+def test_a_kit_wave_too_slow_for_its_key_is_resampled_faster():
+    from migs import midisynth_tuning as mt
+    from migs.mt32bank import _key_max, kit_layout
+    # 1 KB single-cycle-mode waves at 6 kHz play in tune only up to key 42: the second one,
+    # needing keys from 43, gets a faster rate (and holds less of its sound)
+    a, b = _drum("A", 2, 6000, {60: -4, 62: 0, 64: 2}), _drum("B", 2, 6000, {70: 0})
+    layout = kit_layout(0, [a, b])
+    assert [kz.home for kz in layout] == [40, 43]
+    assert layout[0].drum.rate == 6000 and layout[1].drum.rate > 6000
+    assert _key_max(layout[1].drum) >= 43 and layout[1].top == 127
+    mt.encode(mt.tuning_for(layout[1].drum.rate, 43, 2))     # in range now

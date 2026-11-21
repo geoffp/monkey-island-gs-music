@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import games
-from .midisynth import ENVELOPE_SIZE, Bank, Sequence
+from .midisynth import ENVELOPE_SIZE, Bank, Sequence, played_key
 from .midisynth_voices import GEN2_ENVELOPE, envelope_end
 
 OSCILLATORS = 32
@@ -57,6 +57,7 @@ VOICES = 7                      # oscillators 0-27; MIDI Synth keeps 28-31 for i
 SAMPLE_SLEEP_S = 0.004
 BOOT_TIMEOUT_S = 60
 TAIL_S = 3.0                    # sample this long after the song's last item
+FREED_FREQ = 0xFF00             # frequency registers at or above this: a voice MIDI Synth freed
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +252,8 @@ def episodes(rows: list[dict], times: list[float] | None = None, voices: int = V
             was, regs[v] = regs[v], now
             e = cur[v]
             if not any(running):
-                if e is None and was is not None and now != was and not a_ran[v]:
+                # (MIDI Synth sets the frequency's high byte to $FF in a voice it frees: not a note)
+                if e is None and was is not None and now != was and not a_ran[v] and g[0][0] < FREED_FREQ:
                     mid = (prev_t + t) / 2
                     out.append(Episode(v, mid, mid, g[0][0], g[1][0], (g[0][3] >> 8, g[1][3] >> 8), blip=True))
                 cur[v], a_ran[v] = None, False
@@ -283,22 +285,15 @@ def _tuning_freq(raw: bytes, at: int, key: int) -> float:
 
 
 def played_keys(key: int) -> list[int]:
-    """The keys MIDI Synth sounds `key` at. Its tuning table holds semitones 36-96 only
-    (ERS 23); on the DOC a key below 36 is raised by octaves into 36-47 (2026-11-21: MI160's
-    kits at keys 0-10 play 36 up, its bass at 28 and 31 one octave up)."""
-    while key < 36:
-        key += 12
-    return [key]
+    """The keys MIDI Synth sounds `key` at (midisynth.played_key: keys below 36 rise by
+    octaves into 36-47, keys above 96 fall into 85-96)."""
+    return [played_key(key)]
 
 
 def zone_index(inst, key: int) -> int | None:
-    """The wavelist MIDI Synth plays for `key` on the DOC: the first whose TopKey is greater
-    than the key. (ERS 18 says greater or equal; MI160's kits played the next zone's wave
-    at each zone's top key.)"""
-    for i, wl in enumerate(inst.gen1_wavelists()):
-        if wl.top_key > key:
-            return i
-    return None
+    """The wavelist MIDI Synth plays for `key` (Instrument.zone_index: the first whose
+    TopKey is greater than the key)."""
+    return inst.zone_index(key)
 
 
 def note_freqs(bank: Bank, slot: int, key: int) -> list[tuple[float, float]]:
