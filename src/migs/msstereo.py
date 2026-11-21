@@ -15,10 +15,11 @@ Here:
   the right at the rest. Both share the envelope, so the voice frees when it did, and the
   mono sum is unchanged. A part panned all the way keeps one side only.
 - An instrument whose two generators play different partials (`pairs`) can't be split that
-  way: it goes all left or all right, whichever is nearest its pan (left from 0.5), at unchanged
-  volumes. Never one generator per side: the two generators are the partials the MT-32 detunes
-  against each other (organs: a few cents), and on separate channels they don't sum, so the
-  beating is lost (heard, 2026-11-21: "not hearing the beating anymore on the organs").
+  way: it goes all left, all right, or one generator per side (generator 1 left), whichever is
+  nearest its pan, at unchanged volumes. Except when the two generators' partials are detuned
+  against each other by under 50 cents (organs: a few cents; `together`, msbank.beating_slots):
+  on separate channels they don't sum, so the beating would be lost (heard, 2026-11-21: "not
+  hearing the beating anymore on the organs"), and they stay on the nearer side (left from 0.5).
 - Kit zones take the pan of the rhythm keys they play, weighted by hits (the rhythm setup's
   panpot per key, from the control ROM).
 """
@@ -56,9 +57,10 @@ def gen2_silent(raw: bytes) -> bool:
     return all(raw[_wl(raw, 1, i)][_VOL_A] == 0 and raw[_wl(raw, 1, i)][_VOL_B] == 0 for i in _used(raw, 1))
 
 
-def place(inst: Instrument, left: float | list[float]) -> Instrument:
+def place(inst: Instrument, left: float | list[float], together: bool = False) -> Instrument:
     """`inst` with its sound placed `left` (share 0-1 on the left; per generator-1 zone, in
-    wavelist order, for a kit)."""
+    wavelist order, for a kit). A `pairs` instrument is split across the two sides only when
+    its generators don't beat; `together` (they do) keeps both on the nearer side."""
     raw = bytearray(inst.raw)
     zones = _used(inst.raw, 0)
     shares = left if isinstance(left, list) else [left] * len(zones)
@@ -76,7 +78,10 @@ def place(inst: Instrument, left: float | list[float]) -> Instrument:
             raw[_wl(raw, 0, i)], raw[_wl(raw, 1, i)] = bytes(w1), bytes(w2)
     else:
         l = sum(shares) / len(shares)
-        sides = (LEFT, LEFT) if l >= 0.5 else (RIGHT, RIGHT)     # never one generator per side: see below
+        if together:                    # detuned partials beat only when they sum: one side
+            sides = (LEFT, LEFT) if l >= 0.5 else (RIGHT, RIGHT)
+        else:
+            sides = (LEFT, LEFT) if l > 2 / 3 else (RIGHT, RIGHT) if l < 1 / 3 else (LEFT, RIGHT)
         for gen in (0, 1):
             for i in _used(inst.raw, gen):
                 raw[_wl(raw, gen, i).start + _STEREO] = sides[gen]

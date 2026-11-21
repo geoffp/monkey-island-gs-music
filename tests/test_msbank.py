@@ -62,3 +62,19 @@ def test_combine_pans_mean_or_most_common():
     assert mb._combine([0.0, 0.0, 1.0], "mean") == 1 / 3
     assert mb._combine([0.5, 1.0, 1.0, 0.0], "mode") == 1.0
     assert mb._combine([0.25, 0.75], "mode") == 0.25      # a tie: the first seen
+
+
+def test_beats_only_for_small_detune_folded_to_octaves():
+    class P:  # a Part with just a mask
+        def __init__(self, mask): self.mask = mask
+    def timbre(c1, f1, c2, f2):
+        class Q:
+            def __init__(self, i, c, f): self.index, self.coarse, self.fine = i, c, f
+        class T: partials = [Q(0, c1, f1), Q(1, c2, f2)]
+        return T()
+    a, b = P(1), P(2)
+    assert mb.beats(timbre(0, 0, 0, 3), [a, b], 60)            # 3 cents apart
+    assert mb.beats(timbre(0, 0, 12, 4), [a, b], 60)           # an octave and 4 cents
+    assert not mb.beats(timbre(0, 0, 0, 0), [a, b], 60)        # the same pitch
+    assert not mb.beats(timbre(0, 0, 7, 0), [a, b], 60)        # a fifth apart
+    assert not mb.beats(timbre(0, 0, 0, 3), [a], 60)           # one generator

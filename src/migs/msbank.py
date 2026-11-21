@@ -122,6 +122,19 @@ def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, ho
     return [p for p in out if p.s.loudness >= loudest * QUIET_PART] or out
 
 
+BEAT_CENTS = 50     # partials detuned by less than this (folded to an octave) beat against each other
+
+
+def beats(t: mt32rom.Timbre, parts: list[Part], key: int) -> bool:
+    """Do two generators' partials beat: pitches within BEAT_CENTS of each other (or of an octave
+    apart) but not equal? Then they must sum in one channel (msstereo)."""
+    if len(parts) != 2:
+        return False
+    cents = 1200 * math.log2(part_f0(t, parts[0].mask, key) / part_f0(t, parts[1].mask, key))
+    d = abs((cents + 600) % 1200 - 600)
+    return 0.5 < d <= BEAT_CENTS
+
+
 def score_db(m: dict, parts: list[Part], render_note) -> float:
     """docsim2 distance (dB, lower is closer) of the instrument against Munt, mean over the
     sampled key and the song's quartile keys: each note rendered offline from a DOC RAM image
@@ -189,6 +202,8 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     loudest = max([p.s.loudness for ps in melodic.values() for p in ps] + [z.loudness for z in drum_list])
     silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
     insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
+    beating = {m["slot"] for m in spec["melodic"] if m["program"] < 128 and beats(
+        mt32rom.Timbre.unpack(ctrl.timbre_bytes(m["program"])), melodic[m["slot"]], m["key"])}
     programs: dict[int, int] = {}
     drums: dict[int, list[int]] = {}
     for m in spec["melodic"]:
@@ -202,7 +217,7 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     log(f"    DOC RAM: {used} pages of {256 - FIRST_PAGE - reserve}")
     bank = Bank(f"{spec['bank']}.WAV", INSTRUMENTS, insts)
     wb = WaveBank({pages[w.name]: (w.name[:15], w.size_code) for w in waves}, ram_image(waves, pages))
-    return bank, wb, programs, drums, drum_seconds
+    return bank, wb, programs, drums, drum_seconds, beating
 
 
 def sharp_kits(bank: Bank, slots=KIT_SLOTS) -> None:
@@ -236,7 +251,8 @@ def _combine(values: list[float], rule: str) -> float:
 
 
 def stereo_bank(bank: Bank, songs: list[tuple[list, dict, dict[int, int]]], programs: dict[int, int],
-                drums: dict[int, list[int]], ctrl: mt32rom.ControlRom, rule: str = "mean") -> dict[int, list[float]]:
+                drums: dict[int, list[int]], ctrl: mt32rom.ControlRom, rule: str = "mean",
+                beating: frozenset | set = frozenset()) -> dict[int, list[float]]:
     """Place every instrument of `bank` as the MT-32 pans it (msstereo.py): a melodic slot at
     its channels' pan, a kit zone at its rhythm keys', over every song's notes
     (`songs`: notes, channel -> program, channel -> pan), combined by `rule` (_combine).
@@ -257,7 +273,7 @@ def stereo_bank(bank: Bank, songs: list[tuple[list, dict, dict[int, int]]], prog
     out: dict[int, list[float]] = {}
     for slot, ls in weights.items():
         out[slot] = [_combine(ls, rule)]
-        bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0])
+        bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0], slot in beating)
     for slot, by_key in kit_hits.items():
         inst = bank.instruments[slot]
         shares = []
@@ -296,11 +312,12 @@ def main(argv: list[str] | None = None) -> int:
         notes, chan_prog = read_notes(path)[:2]
         spec = song_spec(shared, notes, chan_prog, name)
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design})")
-        bank, wb, programs, drums, drum_seconds = build(spec, args.design, ctrl, args.smf2wav, args.roms, args.cache)
+        bank, wb, programs, drums, drum_seconds, beating = build(spec, args.design, ctrl, args.smf2wav, args.roms, args.cache)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:
-            placed = stereo_bank(bank, [(notes, chan_prog, channel_pans(mido.MidiFile(path)))], programs, drums, ctrl)
+            placed = stereo_bank(bank, [(notes, chan_prog, channel_pans(mido.MidiFile(path)))], programs, drums, ctrl, beating=beating)
+            print("    beating pairs kept on one side: " + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
             print("    stereo (left share): " + ", ".join(
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
         if args.doc_volume:
