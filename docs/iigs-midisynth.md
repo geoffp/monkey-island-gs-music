@@ -337,7 +337,7 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 
   Not needed: the Finder, `Desk.Accs`, `CDevs`, `Fonts`, `Sys.Resources`, P8, the 5.25 driver, and the other RAM tools.
 - **The player** starts the Tool Locator, Memory, Misc and Sound tools, then `LoadOneTool(35)`, `MSStartUp`, and plays as synthfile's `LoadAndPlay` does (above).
-  - It loads a sequence's bank and waves only when the sequence names a different bank, so a shared bank loads once and per-song banks load per song. Changing folder clears the remembered bank (fixed 2026-11-21): per-song banks have the same file names in every folder (MI150.BNK), so after a folder change the first song played the previous folder's bank.
+  - It loads a sequence's bank and waves only when the sequence names a different bank, so a shared bank loads once and per-song banks load per song. Changing folder clears the remembered bank (fixed 2026-11-21, confirmed working by the user on the emulator): per-song banks have the same file names in every folder (MI150.BNK), so after a folder change the first song played the previous folder's bank.
   - The `EndSeq` call-back marks the end of a song. Songs that loop in the game play again from the start, as in the NTP builds.
   - Its song list comes from `MSPLAY.IDX`, written by `msdisk` (`src/migs/msdisk.py`): folders, files, titles, lengths, loop flags.
   - Keys: Up/Down choose, Return play, Space/Esc stop, Tab/Left/Right change folder, L turns looping off and on.
