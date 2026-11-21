@@ -29,7 +29,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, mt32, mt32rom, msstereo, msthin, sounds
+from . import games, mt32, mt32rom, msstereo, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -272,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
     ap.add_argument("--stereo", action="store_true",
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
+    ap.add_argument("--doc-volume", action="store_true",
+                    help="remap wavelist volumes through the real DOC's measured volume curve (msvolume.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -294,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
             placed = stereo_bank(bank, notes, chan_prog, programs, drums, channel_pans(mido.MidiFile(path)), ctrl)
             print("    stereo (left share): " + ", ".join(
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
+        if args.doc_volume:
+            msvolume.remap_bank(bank)
         (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
         (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         first = min(programs.values(), default=1)

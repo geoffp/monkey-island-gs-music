@@ -346,7 +346,7 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
   - The assembler tracks `mx` in source order, so a branch target that runs with 8-bit registers needs its own `mx %10` line.
 
 ## Per-song banks (2026-11-13)
-`just msbanks` (`src/migs/msbank.py`) builds every `per_song` profile in the game's `midisynth.toml` into `build/<game>/seq/<profile>/` (MInnn.SEQ, .BNK, .WAV). These profiles go on the MS disk beside `MT32` and `Stock`.
+`just msbanks` (`src/migs/msbank.py`) builds every `per_song` profile in the game's `midisynth.toml` into `build/<game>/seq/<profile>/` (MInnn.SEQ, .BNK, .WAV). These profiles go on the MS disk beside `MT32` and `Stock`. The trial profiles built on `best`: `best-thin` (folder Best.Thin, "Thinning to 7 voices"), `best-stereo` (Best.Stereo, "Stereo") and `best-real` (Best.Real = `best-stereo` plus the volume remap, "Measured: the DOC volume MIDI Synth writes").
 - **What a song's bank holds:** the song's sounds only, one slot per MT-32 program with no merges. Each is sampled at its median key in that song, capped at key 90: above that, even a 26 kHz attack needs a tuning below octave 0. The shared spec's drum entries are kept, cut to the keys the song plays.
 - **Size:** MI1's banks use 70–130 of 238 pages, against 237 for the shared bank.
 - **`Song` design:** the shared bank's instruments. Generator 1 plays the whole sound; generator 2 is silent.
@@ -394,9 +394,35 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
   - *Pairs* (generators play different partials): all left, all right, or one generator per side, whichever is nearest. Volumes are unchanged.
 - **Needs a stereo card,** or GSSquared, which mirrors one side to both when every running oscillator is on it (docs/ninjatrackerplus.md). A stock IIgs is mono.
 - **Open:**
-  - the real DOC's non-linear volume makes the split halves quieter than linear (next section);
+  - the real DOC's non-linear volume makes the split halves quieter than linear (the trial `best-real` remaps for it: "Measured: the DOC volume MIDI Synth writes", next section);
   - whether MIDI Synth writes the Stereo field to the oscillators' channel bits as the ERS says (to check with docscope);
   - generator 2 now plays in `single` instruments, so MIDI Synth updates two envelopes per voice. CPU cost unmeasured.
+
+## Measured: the DOC volume MIDI Synth writes (2026-11-21)
+`just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
+- **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.
+- **Wavelist volume** (velocity 127, CC7 127, gain 0). The register has a floor of 16.
+
+  | vol | 0 | 8 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 120 | 127 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | register | 16 | 16 | 16 | 32 | 47 | 64 | 79 | 94 | 109 | 119 | 125 |
+
+  At velocity 100: vol 32 gives 28, 64 gives 56, 96 gives 81, 127 gives 109.
+- **Velocity** (vol 127, CC7 127):
+
+  | velocity | 1 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 127 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | gain 0 | 16 | 28 | 44 | 57 | 71 | 86 | 100 | 114 | 125 |
+
+  Gain 4: velocity 1 gives 48, 64 gives 88, 127 gives 125. Gain 10: always 128, where the register saturates.
+- **CC7** (vol 127, velocity 127): 127 gives 125, 96 gives 94, 64 gives 62, 32 gives 31, 16 gives 15, 1 gives 7, 0 gives 7.
+- **Sustain level** scales the same way (sustain 96 gives 94, 64 gives 62, 32 gives 31).
+- **So** the register is about the wavelist volume times a velocity factor times CC7, all linear, with a minimum of 16. That is the DOC's own volume scale, which on real hardware isn't linear (`config/doc-volume.toml`, docs/es5503.md).
+- **The option `doc_volume = true`** (msbank `--doc-volume`; `src/migs/msvolume.py`, `tests/test_msvolume.py`; trial profile `best-real`, folder Best.Real = `best-stereo` plus the remap): each used wavelist volume v maps as a MOD volume m = v/2 through `docvolume.measured_map` (the measured curve, as NTP uses it), times 2. It runs after the stereo split, so the two halves of a split instrument remap separately.
+  - Exact only at full velocity: velocity scales the register afterwards, so soft notes stay quieter than the MT-32's.
+  - Quiet in emulators, whose DOC is linear, by design.
+  - Not heard, and not measured on real hardware.
+  - **Cost on the IIgs:** none; only the bank's volume values change.
 
 ## Open questions
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.

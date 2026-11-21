@@ -42,6 +42,13 @@ thin = true
 stereo = true
 folder = "Best.Stereo"
 
+[profiles.best-real]      # trial: best-stereo, with wavelist volumes through the real DOC's measured
+per_song = "best"         # volume curve (src/migs/msvolume.py; for a real IIgs, quiet in emulators)
+thin = true
+stereo = true
+doc_volume = true
+folder = "Best.Real"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

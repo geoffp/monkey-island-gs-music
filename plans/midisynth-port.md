@@ -198,6 +198,9 @@ Details are in docs/iigs-midisynth.md ("MSPLAY", "Per-song banks") and docs/mt32
   - **split pairs:** give a pair's two partials a generator each when their envelopes or pitches differ (17 of MI1's 22 timbres have a pair whose two amp envelopes differ);
   - **filtered zones:** synth partials as single-cycle waves filtered per key zone, with a bright one-shot handing over to a darker loop (`OscConfig` 3) for the filter sweep (18 of 22 timbres sweep their filter).
 
+### 2026-11-21
+- Trial profile `best-real` (Best.Real): `best-stereo` with the bank volumes remapped through the measured DOC volume curve (`doc_volume = true`). The register MIDI Synth writes was measured in GSSquared: docs/iigs-midisynth.md, "Measured: the DOC volume MIDI Synth writes". Not heard.
+
 ### Listening tests needed (the ground truth; record verdicts in the listening-verdicts memory)
 How: `just msdisk` (if `build/` is gone), then `just emu-ms`. Tab changes folder. Compare each song against its Munt render (`just mt32-wav`) as the reference.
 
