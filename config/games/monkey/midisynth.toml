@@ -14,6 +14,7 @@ folder = "Stock"
 
 [profiles.shared-bank]    # the shared bank (folder Shared.Bank): one MT-32-sampled bank for every song: `just mt32bank`, mt32sounds.toml
 default_bank = "MI1"
+stereo = true             # read by `just mt32bank`: each sound at its most common pan over all songs (msbank.stereo_bank)
 folder = "Shared.Bank"
 source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 program numbers and rhythm keys)
 

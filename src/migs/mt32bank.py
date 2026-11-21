@@ -396,6 +396,17 @@ def main(argv: list[str] | None = None) -> int:
     if key_shift:
         print("  keys moved into 36-96 (tuning follows): " + ", ".join(
             f"{bank.instruments[sl].name.strip()} {sh:+d}" for sl, sh in sorted(key_shift.items())))
+    import tomllib
+    profile = tomllib.loads(game.config("midisynth.toml").read_text())["profiles"].get("shared-bank", {})
+    if profile.get("stereo"):           # one bank for every song: each sound at its most common pan
+        import mido
+        from . import mt32rom
+        from .msbank import channel_pans, stereo_bank
+        ctrl = mt32rom.read_control(args.roms / "MT32_Control.ROM")
+        placed = stereo_bank(bank, [(n, cp, channel_pans(mido.MidiFile(p))) for p, (n, cp) in zip(args.inputs, songs)],
+                             programs, drums, ctrl, rule="mode")
+        print("  stereo (left share, most common pan): " + ", ".join(
+            f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
     args.out_dir.mkdir(parents=True, exist_ok=True)
     name = spec["bank"]
     wave_bytes = wb.to_bytes()

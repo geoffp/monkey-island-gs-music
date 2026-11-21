@@ -56,3 +56,9 @@ def test_best_keeps_whichever_design_scores_closer(monkeypatch):
         monkeypatch.setattr(mb, "score_db", lambda m, parts, rn: pairs_db if len(parts) == 2 else single_db)
         assert mb.choose_parts({"name": "x"}, "best", None, None, 2.0, log=lambda s: None) == made[want]
     assert mb.choose_parts({"name": "x"}, "pairs", None, None, 2.0) == made["pairs"]
+
+
+def test_combine_pans_mean_or_most_common():
+    assert mb._combine([0.0, 0.0, 1.0], "mean") == 1 / 3
+    assert mb._combine([0.5, 1.0, 1.0, 0.0], "mode") == 1.0
+    assert mb._combine([0.25, 0.75], "mode") == 0.25      # a tie: the first seen

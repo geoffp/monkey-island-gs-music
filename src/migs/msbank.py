@@ -20,6 +20,7 @@ Two instrument designs (`--design`), so they can be heard side by side:
 from __future__ import annotations
 
 import argparse
+import collections
 import math
 import statistics
 import sys
@@ -226,33 +227,43 @@ def channel_pans(mf: mido.MidiFile) -> dict[int, int]:
     return {ch: pans.get(ch, mt32.default_pan(ch) if 1 <= ch <= 8 else 64) for ch in range(16)}
 
 
-def stereo_bank(bank: Bank, notes: list, chan_prog: dict, programs: dict[int, int],
-                drums: dict[int, list[int]], pans: dict[int, int], ctrl: mt32rom.ControlRom) -> dict[int, list[float]]:
+def _combine(values: list[float], rule: str) -> float:
+    """One pan share from many: the mean ("mean", one song's notes weighted by their number) or
+    the most common one ("mode", a bank shared by every song; ties go to the first seen)."""
+    if rule == "mode":
+        return collections.Counter(values).most_common(1)[0][0]
+    return sum(values) / len(values)
+
+
+def stereo_bank(bank: Bank, songs: list[tuple[list, dict, dict[int, int]]], programs: dict[int, int],
+                drums: dict[int, list[int]], ctrl: mt32rom.ControlRom, rule: str = "mean") -> dict[int, list[float]]:
     """Place every instrument of `bank` as the MT-32 pans it (msstereo.py): a melodic slot at
-    its channels' pan (weighted by notes), a kit zone at its rhythm keys' (weighted by hits).
+    its channels' pan, a kit zone at its rhythm keys', over every song's notes
+    (`songs`: notes, channel -> program, channel -> pan), combined by `rule` (_combine).
     Returns slot -> left shares (one per zone for kits), for the log."""
     weights: dict[int, list[float]] = {}
     kit_hits: dict[int, dict[int, list[float]]] = {}
-    for n in notes:
-        if n.channel == mt32.RHYTHM_CHANNEL:
-            hit = drums.get(n.key)
-            if hit and 24 <= n.key <= 108:
-                slot, key = hit
-                kit_hits.setdefault(slot, {}).setdefault(key, []).append(msstereo.left_share(ctrl.rhythm_key(n.key)[2]))
-            continue
-        slot = programs.get(program_of(n, chan_prog))
-        if slot is not None:
-            weights.setdefault(slot, []).append(msstereo.cc10_left(pans[n.channel]))
+    for notes, chan_prog, pans in songs:
+        for n in notes:
+            if n.channel == mt32.RHYTHM_CHANNEL:
+                hit = drums.get(n.key)
+                if hit and 24 <= n.key <= 108:
+                    slot, key = hit
+                    kit_hits.setdefault(slot, {}).setdefault(key, []).append(msstereo.left_share(ctrl.rhythm_key(n.key)[2]))
+                continue
+            slot = programs.get(program_of(n, chan_prog))
+            if slot is not None:
+                weights.setdefault(slot, []).append(msstereo.cc10_left(pans[n.channel]))
     out: dict[int, list[float]] = {}
     for slot, ls in weights.items():
-        out[slot] = [sum(ls) / len(ls)]
+        out[slot] = [_combine(ls, rule)]
         bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0])
     for slot, by_key in kit_hits.items():
         inst = bank.instruments[slot]
         shares = []
         for i in range(len(msstereo._used(inst.raw, 0))):
             ls = [l for k, v in by_key.items() if inst.zone_index(k) == i for l in v]
-            shares.append(sum(ls) / len(ls) if ls else 0.5)
+            shares.append(_combine(ls, rule) if ls else 0.5)
         out[slot] = shares
         bank.instruments[slot] = msstereo.place(inst, shares)
     return out
@@ -289,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.thin:
             sharp_kits(bank)
         if args.stereo:
-            placed = stereo_bank(bank, notes, chan_prog, programs, drums, channel_pans(mido.MidiFile(path)), ctrl)
+            placed = stereo_bank(bank, [(notes, chan_prog, channel_pans(mido.MidiFile(path)))], programs, drums, ctrl)
             print("    stereo (left share): " + ", ".join(
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
         if args.doc_volume:
