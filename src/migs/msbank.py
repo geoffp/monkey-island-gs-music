@@ -29,7 +29,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, mt32, mt32rom, sounds
+from . import games, mt32, mt32rom, msthin, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -212,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("inputs", nargs="+", type=Path, help="the game's MT-32 MIDI files")
     ap.add_argument("-o", "--out-dir", type=Path, required=True)
     ap.add_argument("--design", choices=DESIGNS, default="single")
+    ap.add_argument("--thin", action="store_true",
+                    help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -233,6 +235,10 @@ def main(argv: list[str] | None = None) -> int:
         first = min(programs.values(), default=1)
         bmap = BankMap(name, f"{name}.BNK", KIT_SLOTS[0], first, programs, drums, f"{name}.WAV")
         seq, rep = convert(mido.MidiFile(path), bmap, {}, bank, title=game.song_title(sid))
+        if args.thin:
+            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS))
+            print(f"    thinned to 7 voices: {trep.line()}")
+            rep.warnings = [w for w in rep.warnings if "will steal voices" not in w]
         (args.out_dir / game.song_file(sid, "SEQ")).write_bytes(seq.to_bytes())
         for w in rep.warnings:
             print(f"    warning: {w}")

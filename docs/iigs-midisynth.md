@@ -364,6 +364,34 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
     - MI153 on the DOC: generator 2's loop runs about 7 cents below generator 1's (freq 980 against 984); the ROM detunes the Pipe Org 2 pairs by 5 cents.
   - **Seen on the DOC** (MI160, Elec Org 2): each voice runs four oscillators. Generator 1 plays its 2 KB attack, then its loop; generator 2 plays its own attack, then its loop an octave up. The measured interval is about 6 cents flatter than the partials' pitch fields give; not yet checked.
 
+- **Heard (the user, 2026-11-20, GSSquared, `just emu-ms`):**
+  - BEST against SONG: BEST is closer to the MT-32 "mostly"; its attacks sound "a little rougher".
+  - SONG (a bank per song) against MT32 (the shared bank): the per-song bank is better ("definitely").
+  - Voice stealing: "so, so many" dropped notes. That led to the thinning below.
+  - No loop buzz or ticks heard on PAIRS so far.
+  - Not yet heard: PAIRS against BEST on Sax 1 and BottleBlow (MI163 has both; MI162 has the most BottleBlow).
+
+## Thinning to 7 voices (`thin = true`, profile `best-thin`, 2026-11-20)
+`src/migs/msthin.py` plans the voices offline, so MIDI Synth never has to steal.
+- **How it works:** it replays each sequence against its bank's envelopes, with the same model as `midisynth_voices`. When a note-on would need an eighth voice, it frees one itself, whichever is cheapest to lose:
+  - end a sounding note early: its note-off moves to the latest tick whose release is over by then;
+  - or drop a note: the new one, or one with nothing left to keep.
+- **Cost of a choice:** held time removed (at most 2 s) × velocity × role weight. A dropped note costs at least 0.3 s of held time, and a drum hit 0.5 s, because the lost onset is what you hear.
+- **Roles and weights:**
+
+  | role | weight | which notes |
+  |---|---|---|
+  | `line` | 8 | a slot where at least 85% of notes start alone (ignoring overlaps under 60 ms: MI1's bass lines overlap by a few ticks); bass lines, solos |
+  | `drum` | 6 | kit slots |
+  | `top` | 4 | a chord part's highest held note |
+  | `bottom` | 2 | a chord part's lowest held note |
+  | `inner` | 1 | the other notes of a chord part |
+- **Notes struck again** on a key that's still sounding are never cut, since MIDI Synth pairs their note-offs by key.
+- **MI1, estimated:** every song stays within 7 voices. Before thinning, 0–35% of each song's length was over the limit (MI160 35%, peak 19). Notes dropped: 0–5% in most songs; MI160 drops 416 of 2727 (mostly inner and bottom chord notes), and MI162 173 of 1164, including 59 drum hits.
+  - MI162's rhythm part alone reaches 7 notes at once, and Kit B's voices fade over about 0.3 s. A kit's fall rate is set by its longest sample, so short hits hold their voices that long too.
+- **Status:** a trial, `Best.Thin` beside `Best`. Not heard yet, and not checked on the DOC; only the estimator says it never steals.
+- **Cost on the IIgs:** fewer notes for MIDI Synth to play, so no extra CPU.
+
 ## Open questions
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.
 - Whether MIDI Synth honours `t_channel` from the file, or only synthLAB/synthfile apply it via `TrackToChan`. (Our files will put events on the right channels directly, so it doesn't matter.)

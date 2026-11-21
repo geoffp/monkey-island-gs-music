@@ -394,11 +394,11 @@ msbanks: extract fetch-munt
     #!/usr/bin/env bash
     set -euo pipefail
     {{lowprio}}
-    for pd in $(uv run python -I -c "import tomllib;c=tomllib.load(open('{{gconf}}/midisynth.toml','rb'));print(' '.join(f'{k}:{v[\"per_song\"]}' for k,v in c['profiles'].items() if 'per_song' in v))"); do
-      IFS=: read -r name design <<< "$pd"
+    for pd in $(uv run python -I -c "import tomllib;c=tomllib.load(open('{{gconf}}/midisynth.toml','rb'));print(' '.join(f'{k}:{v[\"per_song\"]}:{\"--thin\" if v.get(\"thin\") else \"\"}' for k,v in c['profiles'].items() if 'per_song' in v))"); do
+      IFS=: read -r name design thin <<< "$pd"
       d={{out}}/seq/$name; rm -rf "$d"
-      python3 -I src/migs/slotpool.py run -- uv run msbank --game {{game}} --design "$design" {{out}}/extracted/midi/mt32/*.mid -o "$d" > "$d.log" 2>&1 || { cat "$d.log"; exit 1; }
-      mv "$d.log" "$d/build.log"; echo "$name ($design): $(ls "$d"/*.SEQ | wc -l | tr -d ' ') songs (log: $d/build.log)"
+      python3 -I src/migs/slotpool.py run -- uv run msbank --game {{game}} --design "$design" $thin {{out}}/extracted/midi/mt32/*.mid -o "$d" > "$d.log" 2>&1 || { cat "$d.log"; exit 1; }
+      mv "$d.log" "$d/build.log"; echo "$name ($design${thin:+, thin}): $(ls "$d"/*.SEQ | wc -l | tr -d ' ') songs (log: $d/build.log)"
     done
 
 # MSPLAY, the MIDI Synth player (src/iigs/msplay, Merlin32) -> build/msplay/MSPLAY (shared by every game)
