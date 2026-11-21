@@ -47,7 +47,7 @@ def test_a_pairs_instrument_keeps_its_generators_and_goes_to_the_nearest_side():
     g2 = (ENV, [wavelist(127, 3, (20, 3, 70, 4, 0, 0), (30, 0, 70, 4, 0, 0))])
     inst = Instrument.build("P", g1, g2)
     assert not gen2_silent(inst.raw)
-    for l, sides in ((0.9, (LEFT, LEFT)), (0.1, (RIGHT, RIGHT)), (0.5, (LEFT, RIGHT))):
+    for l, sides in ((0.9, (LEFT, LEFT)), (0.1, (RIGHT, RIGHT)), (0.5, (LEFT, LEFT)), (0.43, (RIGHT, RIGHT))):
         out = place(inst, l).raw
         assert (wl(out, 0)[2], wl(out, 1)[2]) == sides
         assert wl(out, 0)[6] == 90 and wl(out, 1)[6] == 70          # volumes unchanged
