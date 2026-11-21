@@ -17,37 +17,37 @@ default_bank = "MI1"
 folder = "MT32"
 source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 program numbers and rhythm keys)
 
+# Every per-song profile has doc_volume = true (2026-11-21): wavelist volumes go through the real
+# DOC's measured curve (src/migs/msvolume.py), as the NTP builds do; quiet in emulators. `false` for an emulator build.
 # Per-song banks (src/migs/msbank.py, `just msbanks`): each song gets its own MInnn.BNK/.WAV
 # with only its sounds, one slot per MT-32 program. Two instrument designs side by side:
 [profiles.song]           # generator 1 plays the whole MT-32 sound, generator 2 is silent
 per_song = "single"
+doc_volume = true
 folder = "Song"
 
 [profiles.pairs]          # generator 1 plays MT-32 partial pair 1-2, generator 2 pair 3-4 (docs/mt32-rom.md)
 per_song = "pairs"
+doc_volume = true
 folder = "Pairs"
 
 [profiles.best]           # per instrument, whichever of the two docsim2 scores closer to Munt
 per_song = "best"
+doc_volume = true
 folder = "Best"
 
 [profiles.best-thin]      # trial: best, with each sequence thinned to 7 voices (src/migs/msthin.py):
 per_song = "best"         # inner chord notes give way before bass, lead and drums, so MIDI Synth
 thin = true               # never has to steal
+doc_volume = true
 folder = "Best.Thin"
 
 [profiles.best-stereo]    # THE DEFAULT MIDI Synth profile (user, 2026-11-21: "the stereo imaging sounds great"): best-thin, with each instrument and kit zone panned as the MT-32
 per_song = "best"         # pans it (src/migs/msstereo.py; needs a stereo card, or GSSquared)
 thin = true
 stereo = true
-folder = "Best.Stereo"
-
-[profiles.best-real]      # trial: best-stereo, with wavelist volumes through the real DOC's measured
-per_song = "best"         # volume curve (src/migs/msvolume.py; for a real IIgs, quiet in emulators)
-thin = true
-stereo = true
 doc_volume = true
-folder = "Best.Real"
+folder = "Best.Stereo"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
