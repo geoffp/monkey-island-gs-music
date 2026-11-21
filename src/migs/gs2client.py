@@ -25,7 +25,8 @@ from pathlib import Path
 
 from . import games
 
-ENSONIQ_DEVICE_ID = 22
+# GSSquared v1.1.0 renumbered its devices (commit 76e0dd2 dropped IIE_MEMORY): Ensoniq 22 -> 21.
+ENSONIQ_DEVICE_IDS = (21, 22)
 OSCILLATORS = 32
 HEADER_SIZE, RECORD_SIZE = 16, 24
 BLOB_SIZE = HEADER_SIZE + OSCILLATORS * RECORD_SIZE
@@ -77,8 +78,22 @@ class GS2:
             raise RuntimeError(f"{tool}: {text}")
         return text
 
+    def _ensoniq_text(self) -> str:
+        """STATE_GET of the Ensoniq blob, trying the id the emulator uses (older builds: 22)."""
+        ids = (self._ens_id,) if getattr(self, "_ens_id", None) else ENSONIQ_DEVICE_IDS
+        for i, dev in enumerate(ids):
+            try:
+                text = self.call("state_get", device_id=dev)
+            except RuntimeError as e:
+                if "unknown device" in str(e) and i + 1 < len(ids):
+                    continue
+                raise
+            self._ens_id = dev
+            return text
+        raise RuntimeError("no Ensoniq device id")
+
     def ensoniq(self) -> tuple[dict, list[Osc]]:
-        text = self.call("state_get", device_id=ENSONIQ_DEVICE_ID)
+        text = self._ensoniq_text()
         m = BLOB_RE.search(text)
         if not m:
             raise RuntimeError(f"no ensoniq blob in: {text[:200]}")
