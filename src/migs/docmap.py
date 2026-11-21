@@ -7,6 +7,8 @@ wavetable-size register; docs/ninjatrackerplus.md, "Converter rules") and the so
 the whole 64 KB at one scale, blocks grouped by sound and coloured by what they do (long
 loop, attack and short loop, one-shot), with free pages and the game's sound-effect reserve.
 `just ntp` runs it for every variant: build/<game>/ntp/<variant>/docram.html.
+`--midisynth` maps MIDI Synth profile folders instead (the wave table of each bank's .WAV file;
+`just msbanks` and `just mt32bank` run it): build/<game>/seq/<profile>/docram.html.
 """
 
 from __future__ import annotations
@@ -111,6 +113,41 @@ def variant_songs(variant_dir: Path, game: games.GameInfo, drums: set[str]) -> l
     return out
 
 
+def wave_part(name: str) -> str:
+    """The part of a MIDI Synth bank wave, from its name (mt32bank/msbank): "<sound> A" is an
+    attack, "~<sound> L" its loop, "Silence" the silent wave, anything else a drum one-shot."""
+    if name == "Silence":
+        return "rest"
+    if name.startswith("~") or name.endswith(" L"):
+        return "loop"
+    return "attack" if name.endswith(" A") else "one-shot"
+
+
+def bank_blocks(wav: bytes) -> list[Block]:
+    """The DOC RAM blocks a MIDI Synth wave file lists (page address, name, size code: 256 << size)."""
+    from .midisynth import WaveBank
+    out = []
+    for page, (name, size) in sorted(WaveBank.from_bytes(wav).waves.items()):
+        part = wave_part(name)
+        clean = "rest" if part == "rest" else name.removeprefix("~")
+        clean = clean[:-2] if part in ("attack", "loop") and clean[-2:] in (" A", " L") else clean
+        n = 256 << size
+        out.append(Block("rest" if part == "rest" else clean, part, page * 256, n, n))
+    return out
+
+
+def bank_songs(profile_dir: Path, game: games.GameInfo, drums: set[str]) -> list[dict]:
+    """One entry per wave file in a MIDI Synth profile folder (a per-song bank each, or the one
+    shared bank), in file order."""
+    out = []
+    for wav in sorted(profile_dir.glob("*.WAV")):
+        blocks = bank_blocks(wav.read_bytes())
+        if blocks:
+            sid = wav.stem[len(game.prefix):] if wav.stem.startswith(game.prefix) else wav.stem
+            out.append(song_entry(sid, game.song_name(sid) if sid.isdigit() else wav.stem, blocks, drums))
+    return out
+
+
 def render(songs: list[dict], *, title: str, dek: str, foot: str, reserve_pages: int) -> str:
     """The page: the template with the songs' data and its words filled in."""
     data = json.dumps(songs, separators=(",", ":")).replace("</", "<\\/")
@@ -132,12 +169,31 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     games.add_argument(ap)
     ap.add_argument("variants", nargs="+", type=Path, help="NTP variant folders (build/<game>/ntp/<variant>)")
+    ap.add_argument("--midisynth", action="store_true",
+                    help="the folders are MIDI Synth profiles (build/<game>/seq/<profile>): map their wave files")
     ap.add_argument("--config", type=Path, help="NTP settings, for reserve_pages (default the game's ntp.toml)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds, for drum names (default the game's mt32sounds.toml)")
     args = ap.parse_args(argv)
     game = games.load(args.game)
     conf = tomllib.loads((args.config or game.config("ntp.toml")).read_text())
     drums = drum_names(sounds.load(args.spec or game.config("mt32sounds.toml")))
+    if args.midisynth:
+        for d in args.variants:
+            songs = bank_songs(d, game, drums)
+            if not songs:
+                print(f"docmap: {d}: no wave files (run `just msbanks`)")
+                continue
+            reserve = 0
+            page = render(
+                songs, title=f"{game.name}: MIDI Synth DOC RAM by bank ({d.name})",
+                dek=(f"How each bank of the {d.name} MIDI Synth profile spends the Ensoniq DOC's 64 KB of sound RAM: "
+                     f"{DOC_PAGES} pages of 256 bytes. Every panel is the whole 64 KB at the same scale, with one "
+                     f"rectangle per wave, grouped by instrument."),
+                foot=f"Source: the wave table of each .WAV file in {d}. Made by `just msbanks` (src/migs/docmap.py).",
+                reserve_pages=reserve)
+            (d / "docram.html").write_text(page)
+            print(f"DOC RAM map: {d / 'docram.html'}")
+        return 0
     from .ntpmod import resolve_mode               # the build's own layering of [modes.<name>]
     for d in args.variants:
         variant = d.name

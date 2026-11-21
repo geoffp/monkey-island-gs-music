@@ -398,7 +398,8 @@ msbanks: extract fetch-munt
       IFS=: read -r name design opts <<< "$pd"; opts=${opts//,/ }
       d={{out}}/seq/$name; rm -rf "$d"
       python3 -I src/migs/slotpool.py run -- uv run msbank --game {{game}} --design "$design" $opts {{out}}/extracted/midi/mt32/*.mid -o "$d" > "$d.log" 2>&1 || { cat "$d.log"; exit 1; }
-      mv "$d.log" "$d/build.log"; echo "$name ($design${opts:+ $opts}): $(ls "$d"/*.SEQ | wc -l | tr -d ' ') songs (log: $d/build.log)"
+      mv "$d.log" "$d/build.log"; uv run docmap --midisynth --game {{game}} "$d" | tail -1
+      echo "$name ($design${opts:+ $opts}): $(ls "$d"/*.SEQ | wc -l | tr -d ' ') songs (log: $d/build.log)"
     done
 
 # MSPLAY, the MIDI Synth player (src/iigs/msplay, Merlin32) -> build/msplay/MSPLAY (shared by every game)
@@ -631,6 +632,7 @@ seq: stock-banks mt32bank
 # Sample the MT-32 (Munt) into the game's bank (MI1) per its mt32sounds.toml -> build/<game>/seq/mt32/MI1.{BNK,WAV,map.toml}
 mt32bank: extract fetch-munt
     {{nice}} uv run mt32bank --game {{game}} {{out}}/extracted/midi/mt32/*.mid -o {{out}}/seq/mt32
+    {{nice}} uv run docmap --midisynth --game {{game}} {{out}}/seq/mt32
 
 # Estimated MIDI Synth voice pressure per sequence (voices free only when envelopes reach 0)
 midisynth-voices: seq

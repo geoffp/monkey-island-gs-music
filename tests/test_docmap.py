@@ -66,3 +66,13 @@ def test_the_page_carries_the_data_and_no_placeholders():
     assert "RESERVE = 16" in page
     assert "Voodoo Lady <\\/script>" in page                          # data can't close the script
     assert '"c":"long"' in page and '"s":"Syn Brass4"' in page
+
+
+def test_bank_blocks_from_a_midisynth_wave_file():
+    from migs import docmap
+    from migs.midisynth import WaveBank
+    wb = WaveBank({8: ("Marimba 1 A", 3), 20: ("~Marimba 1 L", 0), 21: ("Silence", 0), 30: ("Kick", 2)})
+    blocks = docmap.bank_blocks(wb.to_bytes())
+    assert [(b.sample, b.part, b.addr, b.bytes) for b in blocks] == [
+        ("Marimba 1", "attack", 2048, 2048), ("Marimba 1", "loop", 5120, 256),
+        ("rest", "rest", 5376, 256), ("Kick", "one-shot", 7680, 1024)]
