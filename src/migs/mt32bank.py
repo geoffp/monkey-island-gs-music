@@ -382,11 +382,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
     ap.add_argument("--cache", type=Path, default=Path("build/cache/mt32samples"))
-    ap.add_argument("-o", "--out-dir", type=Path, help="default build/<game>/seq/mt32")
+    ap.add_argument("-o", "--out-dir", type=Path, help="default build/<game>/seq/shared-bank")
     args = ap.parse_args(argv)
     game = games.load(args.game)
     args.spec = args.spec or game.config("mt32sounds.toml")
-    args.out_dir = args.out_dir or game.build_dir / "seq/mt32"
+    args.out_dir = args.out_dir or game.build_dir / "seq/shared-bank"
     spec = sounds.load(args.spec, bank=game.label)
     spec = sounds.complete(spec, [read_notes(p)[:2] for p in args.inputs], log=print)
     print(f"sampling MT-32 per {args.spec}")

@@ -624,20 +624,20 @@ stock-banks: fetch-cp2 fetch-system6
 
 # Convert the GM MIDI files to MIDI Synth sequences, per export profile (build/<game>/seq/<profile>/MInnn.SEQ)
 # Only the songs' own sequences are replaced: seq/stock/ also holds the drum auditions
-# (AUDITnn.SEQ, `midisynth-drum-audition`) and seq/mt32/ the bank.
+# (AUDITnn.SEQ, `midisynth-drum-audition`) and seq/shared-bank/ the bank.
 seq: stock-banks mt32bank
     rm -f {{out}}/seq/stock/{{prefix}}[0-9]*.SEQ && {{nice}} uv run mid2seq --game {{game}} {{out}}/extracted/midi/gm/*.mid -p stock -o {{out}}/seq/stock -b "{{vendor}}/synthlab"
-    rm -f {{out}}/seq/mt32/{{prefix}}[0-9]*.SEQ && {{nice}} uv run mid2seq --game {{game}} {{out}}/extracted/midi/mt32/*.mid -p mt32 -o {{out}}/seq/mt32 -b {{out}}/seq/mt32
+    rm -f {{out}}/seq/shared-bank/{{prefix}}[0-9]*.SEQ && {{nice}} uv run mid2seq --game {{game}} {{out}}/extracted/midi/mt32/*.mid -p shared-bank -o {{out}}/seq/shared-bank -b {{out}}/seq/shared-bank
 
-# Sample the MT-32 (Munt) into the game's bank (MI1) per its mt32sounds.toml -> build/<game>/seq/mt32/MI1.{BNK,WAV,map.toml}
+# Sample the MT-32 (Munt) into the game's bank (MI1) per its mt32sounds.toml -> build/<game>/seq/shared-bank/MI1.{BNK,WAV,map.toml}
 mt32bank: extract fetch-munt
-    {{nice}} uv run mt32bank --game {{game}} {{out}}/extracted/midi/mt32/*.mid -o {{out}}/seq/mt32
-    {{nice}} uv run docmap --midisynth --game {{game}} {{out}}/seq/mt32
+    {{nice}} uv run mt32bank --game {{game}} {{out}}/extracted/midi/mt32/*.mid -o {{out}}/seq/shared-bank
+    {{nice}} uv run docmap --midisynth --game {{game}} {{out}}/seq/shared-bank
 
 # Estimated MIDI Synth voice pressure per sequence (voices free only when envelopes reach 0)
 midisynth-voices: seq
     @echo "== stock"; uv run midisynth-voices {{out}}/seq/stock/{{prefix}}*.SEQ -b "{{vendor}}/synthlab"
-    @echo "== mt32";  uv run midisynth-voices {{out}}/seq/mt32/{{prefix}}*.SEQ -b {{out}}/seq/mt32
+    @echo "== shared-bank";  uv run midisynth-voices {{out}}/seq/shared-bank/{{prefix}}*.SEQ -b {{out}}/seq/shared-bank
 
 # MT-32 MIDI -> ProTracker MODs within NinjaTrackerPlus limits (build/<game>/ntp/<mode>/MInnn.mod), for
 # each sample-set mode (default both), plus libopenmpt previews in .../ntp/<mode>/wav/. Config: the game's ntp.toml
