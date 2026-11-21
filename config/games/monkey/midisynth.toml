@@ -35,6 +35,13 @@ stereo = true
 doc_volume = true
 folder = "Pairs"
 
+[profiles.pairs-rom-env]  # trial: pairs, with each generator's envelope from the MT-32 ROM's TVA data for its partials
+per_song = "pairs"        # (src/migs/mt32tva.py: Munt's envelope rules on the ROM timbre) instead of fitted to the render
+rom_envelope = true
+stereo = true
+doc_volume = true
+folder = "Pairs.RomEnv"
+
 [profiles.pairs-thinned]  # pairs, with each sequence thinned to 7 voices (src/migs/msthin.py: inner chord notes give way
 per_song = "pairs"        # before bass, lead and drums, so MIDI Synth never steals)
 thin = true

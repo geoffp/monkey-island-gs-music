@@ -15,6 +15,10 @@ Two instrument designs (`--design`), so they can be heard side by side:
   (unless they are ring-modulated, which only works together). Each part's loop is tuned to
   its own measured pitch, so partials the MT-32 detunes against each other (often +-5 cents)
   beat on the IIGS too, from short loops.
+
+`--rom-envelope` (trial profile `pairs-rom-env`): each generator's envelope comes from the
+MT-32's own TVA data for its partials (mt32tva.py: Munt's envelope rules run on the control
+ROM's timbre, times the PCM ROM sample's own contour), not from the render's loudness.
 """
 
 from __future__ import annotations
@@ -24,13 +28,13 @@ import collections
 import math
 import statistics
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import mido
 import numpy as np
 
-from . import games, mskeys, mt32, mt32rom, msstereo, msthin, msvolume, sounds
+from . import games, mskeys, mt32, mt32rom, mt32tva, msstereo, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -101,7 +105,33 @@ def part_f0(t: mt32rom.Timbre, mask: int, key: int) -> float:
     return 440 * 2 ** ((key - 69 + lo.coarse + lo.fine / 100) / 12)
 
 
-def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float) -> list[Part]:
+def env_text(e: bytes) -> str:
+    """An EnvelopeRec in short: level/rate per segment, sustain, release rate."""
+    return (f"A{e[0]}/{e[1]} D{e[2]}/{e[3]} {e[4]}/{e[5]} S{e[6]}/{e[7]} R{e[9]}")
+
+
+def rom_enveloped(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, pcm, hold: float, log=print) -> list[Part]:
+    """`parts` with each generator's envelope from the ROM's TVA data (mt32tva.rom_envelope)
+    instead of the render's loudness; a custom timbre (program >= 128) keeps its fitted one."""
+    if m["program"] >= 128:
+        return parts
+    tb = ctrl.timbre_bytes(m["program"])
+    out = []
+    for p in parts:
+        env = mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm)
+        log(f"    {p.s.spec['name']:<15} rom {env_text(env)}  (fitted {env_text(p.s.env)})")
+        out.append(Part(p.mask, replace(p.s, env=env)))
+    return out
+
+
+def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
+                 rom_pcm=None, log=print) -> list[Part]:
+    """`rom_pcm`: the PCM ROM's samples, to take the envelopes from the ROM (rom_enveloped)."""
+    parts = _sample_parts(m, design, ctrl, render_note, hold)
+    return parts if rom_pcm is None else rom_enveloped(m, parts, ctrl, rom_pcm, hold, log)
+
+
+def _sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float) -> list[Part]:
     if design == "single" or m["program"] >= 128:
         return [Part(0xF, sample_melodic(m, render_note, hold))]
     tb = ctrl.timbre_bytes(m["program"])
@@ -158,13 +188,13 @@ def score_db(m: dict, parts: list[Part], render_note) -> float:
 
 
 def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
-                 log=print) -> list[Part]:
+                 log=print, rom_pcm=None) -> list[Part]:
     """The parts for a slot: the design's, or for `best` whichever of single and pairs scores
     closer to Munt (score_db)."""
     if design != "best":
-        return sample_parts(m, design, ctrl, render_note, hold)
-    single = sample_parts(m, "single", ctrl, render_note, hold)
-    pairs = sample_parts(m, "pairs", ctrl, render_note, hold)
+        return sample_parts(m, design, ctrl, render_note, hold, rom_pcm, log)
+    single = sample_parts(m, "single", ctrl, render_note, hold, rom_pcm, log)
+    pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log)
     if len(pairs) == 1 and pairs[0].mask == single[0].mask:
         return single
     a, b = score_db(m, single, render_note), score_db(m, pairs, render_note)
@@ -186,12 +216,13 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
     return Instrument.build(name, gens[0], gens[1])
 
 
-def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print):
+def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
+          rom_pcm=None):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
-    the instrument design chosen."""
+    the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, **kw)
     hold = spec.get("hold_seconds", 2.0)
-    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log) for m in spec["melodic"]}
+    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm) for m in spec["melodic"]}
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
     waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
@@ -295,8 +326,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
     ap.add_argument("--stereo", action="store_true",
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
+    ap.add_argument("--keep-beating", action="store_true",
+                    help="with --stereo: a pairs instrument whose partials beat stays on one side (msstereo.place)")
     ap.add_argument("--doc-volume", action="store_true",
                     help="remap wavelist volumes through the real DOC's measured volume curve (msvolume.py)")
+    ap.add_argument("--rom-envelope", action="store_true",
+                    help="take each generator's envelope from the MT-32 ROM's TVA data, not the render (mt32tva.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -305,19 +340,25 @@ def main(argv: list[str] | None = None) -> int:
     game = games.load(args.game)
     shared = sounds.load(args.spec or game.config("mt32sounds.toml"), bank=game.label)
     ctrl = mt32rom.read_control(args.roms / "MT32_Control.ROM")
+    rom_pcm = None
+    if args.rom_envelope:
+        rom_pcm = mt32rom.read_pcm(args.roms / "mt32_pcm.rom")
+        mt32tva.use_rom(ctrl)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for path in args.inputs:
         sid = path.stem.split("-")[0]
         name = f"{game.prefix}{sid}"
         notes, chan_prog = read_notes(path)[:2]
         spec = song_spec(shared, notes, chan_prog, name)
-        print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design})")
-        bank, wb, programs, drums, drum_seconds, beating = build(spec, args.design, ctrl, args.smf2wav, args.roms, args.cache)
+        print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''})")
+        bank, wb, programs, drums, drum_seconds, beating = build(
+            spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:
-            placed = stereo_bank(bank, [(notes, chan_prog, channel_pans(mido.MidiFile(path)))], programs, drums, ctrl, beating=beating)
-            print("    beating pairs kept on one side: " + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
+            placed = stereo_bank(bank, [(notes, chan_prog, channel_pans(mido.MidiFile(path)))], programs, drums, ctrl,
+                                 beating=beating if args.keep_beating else set())
+            print(("    beating pairs kept on one side: " if args.keep_beating else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
             print("    stereo (left share): " + ", ".join(
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
         if args.doc_volume:
