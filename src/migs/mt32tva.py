@@ -296,7 +296,8 @@ def part_curve(tb: bytes, mask: int, key: int, hold: float, seconds: float, pcm:
 # Fitting a MIDI Synth envelope
 
 GRID = 0.005                       # s: breakpoint grid
-MAX_RELEASE_RATE_FLOOR = 20        # mt32bank.MIN_RELEASE_RATE (kept: prompt voice release)
+ATTACK_TOP = 0.95                  # the attack ends at -0.45 dB of the held peak
+MIN_RELEASE_RATE = 20              # as mt32bank's (kept: voices free promptly)
 
 
 def _seg_cost(c: np.ndarray) -> np.ndarray:
@@ -321,10 +322,10 @@ def _seg_cost(c: np.ndarray) -> np.ndarray:
 
 
 def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor: int = 12,
-                     audible: float = 0.1, min_release_rate: int = MAX_RELEASE_RATE_FLOOR,
+                     audible: float = 0.1, min_release_rate: int = MIN_RELEASE_RATE,
                      velocity_gain: int = 4, release: tuple[np.ndarray, float] | None = None) -> bytes:
     """A MIDI Synth EnvelopeRec for a linear loudness contour (curve at fs; note-off at `hold`):
-    attack to the peak, then the three decay segments whose breakpoints (on a 5 ms grid)
+    attack to within ATTACK_TOP of the peak, then the three decay segments whose breakpoints (on a 5 ms grid)
     follow the contour with the least squared error, ending at the sustain level. As
     mt32bank.fit_envelope: a sustain below `sustain_floor` makes the sound end (level 0) where
     it falls below `audible` of its peak, and the release is a single segment to 0 timed to the
@@ -332,9 +333,11 @@ def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor
     note-off in s) to time the release on instead, for a sound already silent at `hold`."""
     g = max(1, int(GRID * fs))
     off = int(hold * fs)
-    top = float(np.max(curve[:off])) or 1.0
+    top = float(np.max(curve[:off:g])) or 1.0       # the grid's own peak: a sharp one may fall between
     c = curve[:off:g] / top * 127
-    pk = int(np.argmax(c))
+    # the attack ends where the contour first comes within ATTACK_TOP of its peak (a plateau
+    # that creeps up later is left to the decay segments, which may rise)
+    pk = int(np.argmax(c >= ATTACK_TOP * 127))
     t = lambda i: i * g / fs
     sus = float(c[-1])
     end = len(c) - 1
@@ -356,7 +359,6 @@ def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor
     else:
         cost = _seg_cost(seg)
         # three segments pk = b0 <= b1 <= b2 <= b3 = end (a zero-length segment is allowed)
-        z = np.zeros(m)
         diag = np.where(np.eye(m, dtype=bool), 0.0, cost)
         one = diag[0]                               # cost of reaching b1 with one segment
         two = np.min(one[:, None] + diag, axis=0)   # b2 with two
@@ -365,7 +367,6 @@ def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor
         b2 = int(np.argmin(last))
         b1 = int(arg2[b2])
         bps = [pk, pk + b1, pk + b2, pk + m - 1]
-        del z
     lv = lambda i: int(round(float(c[min(i, len(c) - 1)])))
     l1, l2, ls = lv(bps[1]), lv(bps[2]), (0 if sus == 0 else lv(bps[3]))
     # release: the contour after note-off to -20 dB of its level at note-off
@@ -374,9 +375,10 @@ def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor
     level_off = max(int(round(127 * at_off / top)), 1)
     below = np.nonzero(rc[roff:] < 0.1 * at_off + 1e-12)[0]
     rel = (below[0] if len(below) else int(0.3 * fs)) / fs
+    la = lv(pk)
     return envelope(
-        attack=(127, dt.segment_rate(0, 127, t(pk))),
-        decay1=(l1, dt.segment_rate(127, l1, t(bps[1] - pk))),
+        attack=(la, dt.segment_rate(0, la, t(pk))),
+        decay1=(l1, dt.segment_rate(la, l1, t(bps[1] - pk))),
         decay2=(l2, dt.segment_rate(l1, l2, t(bps[2] - bps[1]))),
         sustain=ls,
         decay3_rate=dt.segment_rate(l2, ls, t(bps[3] - bps[2])),

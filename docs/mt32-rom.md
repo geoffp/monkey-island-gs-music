@@ -68,3 +68,38 @@ MI1 has no custom timbres, so all 22 programs it plays are ROM presets. Run `uv 
 - **Within one pair, the two partials add up too.** Str Sect 3: −48.6 dB; Violin 2: −26.8 dB unaligned.
 
 This is the basis for the `pairs` MIDI Synth design (`src/migs/msbank.py`, docs/iigs-midisynth.md "Per-song banks"). A MIDI Synth voice is likewise the sum of two generators, each with its own envelope.
+
+## TVA envelopes (2026-11-21)
+`src/migs/mt32tva.py` runs a partial's amplitude envelope (TVA) from its ROM timbre bytes the way Munt does, integer for integer. `uv run mt32tva` compares the result with Munt's renders. Sources: Munt `munt_2_8_3`, `TVA.cpp` (`calcBasicAmp`, `calcBiasAmpSubtractions`, `calcVeloAmpSubtraction`, `calcKeyTimeSubtraction`, `reset`, `nextPhase`, `startDecay`), `LA32Ramp.cpp` (`startRamp`, `nextValue`), `Tables.cpp` (`levelToAmpSubtraction`, `envLogarithmicTime`, `masterVolToAmpSubtraction`, `exp9`), `Partial.cpp` `getAmpValue`, `LA32WaveGenerator.cpp` (PCM stepping, log samples), `Part.cpp` (no-sustain timbres ignore note-off).
+- **TVA bytes** (partial bytes 41–57): level, velocity sensitivity, bias point/level ×2, time key-follow, time velocity sensitivity, 5 times (0–100), 4 levels (0–100; the 4th is the sustain).
+- **Amp scale:** a ramp value *a* (0–255) is a log attenuation of (65544 − 256*a*)/4096 octaves, so 16 units an octave (0.376 dB a unit); 255 is full level.
+- **Levels are dB above a base amp:**
+  - base = 155 − master volume − part volume − expression − bias − `levelToAmpSubtraction[level]` − velocity term − resonance/2;
+  - velocity term = |s − 50| − (s − 50)(velocity − 64)/64, with s the velocity sensitivity;
+  - each envelope target is base + level, so level 100 is 37.6 dB above level 0.
+  - **An MT-32 envelope is therefore piecewise linear in dB**, where MIDI Synth's is linear in amplitude.
+- **Phases:** attack (time 1 to level 1), then time 2 to level 2, time 3 to level 3, time 4 to level 4, then the sustain holds until note-off. A time of 0 is an instant jump. If level 4 is 0, the partial ends after phase 4; if levels 3 and 4 are 0, after phase 3, and so on.
+  - A no-sustain timbre goes straight from phase 4 into its release and ignores note-off.
+  - At note-off the release ramps to 0 from wherever the envelope is, with increment −time 5.
+- **Segment times:** increment = `envLogarithmicTime[depth]` − time = ⌈64 + 8 log₂ depth⌉ − T. The ramp's step per sample is about 2^((increment + 24)/8) / 2^18 amp units, so a segment takes about 2^(7 + T/8) samples at 32 kHz (4 ms × 2^(T/8)) **whatever its depth**. Each phase then waits 7 samples (the ramp's interrupt delay).
+  - The attack time is shortened by (velocity − 64) >> (6 − time velocity sensitivity).
+  - Times 2–4 are shortened by (key − 60) >> (5 − time key-follow); the release isn't.
+  - The release takes depth / 2^((152 − T5)/8 − 18) samples: a fixed rate in dB per second.
+- **PCM partials carry their own contour.** A PCM partial's output is its TVA times the PCM sample, which is one-shot unless its table loop bit is set. Xylophone's PCM 34, for example, has a flat TVA (T0/0/0/0, L100 ×4): its decay is all in the sample. The model reads the sample's RMS from the PCM ROM at the partial's playback step, 2^(pitch/4096 − 5) ROM samples per output sample (pitch from `calcBasePitch`, including the table's pitch word).
+- **Synth partials** count at a constant RMS of 0.74 on the PCM samples' linear scale. That is the measured median: single-partial Munt renders against the model, at each MI1 sound's sampled key, give 0.094 for 28 synth partials (range 0.03–0.13; it depends on the TVF cutoff) and 0.128 for 27 PCM partials. A part's contour is the power sum of its partials. A ring-modulated pair counts as the product of its two, plus the first partial in mix "+ring".
+- **Not modelled:** the TVF (filter cutoff and its envelope, which changes a synth partial's loudness), the pitch envelope and LFO, and beating between detuned partials. A ±5-cent pair beats in the render; the model only power-sums the two.
+
+### Checked against Munt (2026-11-21, `uv run mt32tva`)
+- **Method:** each MI1 sound, split into parts as msbank's `pairs` design splits it (42 parts), is rendered alone through Munt at its sampled key, velocity 100, held 2 s. Its 10 ms RMS contour (from the render's onset) is compared with the model's contour. The figure is the mean |dB difference| over note-off + 1 s, each contour against its own peak, both floored at −30 dB.
+- **Result:** mean 1.0 dB. 32 of the 42 parts are within 1 dB; Elec Org 2, Str Sect 3, Violin 2, Xylophone, Vibe 1 and the Trombone/Fr Horn PCM partials are within 0.2 dB.
+- **The worst parts,** and why:
+
+  | part | error | cause |
+  |---|---|---|
+  | Ice Rain p3 (PCM 106, a "rain" loop of bursts) | 6.1 dB | the bursts don't line up (timing of a looped noisy sample) |
+  | Marimba p1+p2 | 4.7 dB | the resonant saw (cut 45, res 22) fades faster in Munt: its TVF |
+  | Fantasy p1+p2 | 3.3 dB | not examined (two slow-attack synth partials, TVF cutoff 78/60) |
+  | Ice Rain p1+p2, Trombone 1 p1+p2, Fr Horn 1 p1+p2 | 2.7–2.9 dB | ±5-cent pairs beat in Munt (dips to 39–51 of 127 at +0.3 s) |
+  | Shakuhachi p3+p4, Chorale p1+p2, Acou Bass2 | 2.1–2.4 dB | beating; Acou Bass2's TVF (cut 43) |
+
+- **Below about −35 dB** Munt keeps a tail for a second or more after the model's partial has ended (reverb in the render). It's below the −20 dB point where the MIDI Synth envelopes end anyway.
