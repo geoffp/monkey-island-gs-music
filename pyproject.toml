@@ -33,6 +33,7 @@ docrender = "migs.docrender:main"
 msdisk = "migs.msdisk:main"
 msbank = "migs.msbank:main"
 mt32rom = "migs.mt32rom:main"
+midisynth-voltest = "migs.midisynth_voltest:main"
 looplab = "migs.looplab:main"
 
 [dependency-groups]

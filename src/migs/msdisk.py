@@ -78,6 +78,11 @@ def folder_songs(folder: Path, game: games.GameInfo, loops: dict[str, bool]) -> 
     for _, sid, p in sorted(found):
         seq = Sequence.from_bytes(p.read_bytes())
         out.append(Song(_host_name(p), game.song_title(sid), round(seq.seconds()), loops.get(sid, False)))
+    for p in sorted(folder.iterdir()):          # other sequences (experiments): titled by name
+        name = _host_name(p)
+        if name.upper().endswith(".SEQ") and not pat.match(name):
+            seq = Sequence.from_bytes(p.read_bytes())
+            out.append(Song(name, name[:-4].title(), round(seq.seconds()), False))
     return out
 
 

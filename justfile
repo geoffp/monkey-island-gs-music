@@ -424,11 +424,7 @@ msdisk: fetch-system6 fetch-cp2 msplay seq msbanks
     cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.MS.PO"; st="$PWD/{{out}}/disks/msstage"
     rm -rf "$st" "$img" && mkdir -p "$st"
     x() { "$cp2" extract --preserve=naps --overwrite --exdir="$1" "${@:2}" >/dev/null; }
-    x "$st" "{{s6}}/System.Disk.po" ProDOS System/Start.GS.OS System/GS.OS System/GS.OS.Dev System/Error.Msg \
-      System/FSTs/Pro.FST System/FSTs/Char.FST System/Drivers/AppleDisk3.5 System/Drivers/Console.Driver System/System.Setup/Tool.Setup System/System.Setup/Resource.Mgr \
-      System/System.Setup/TS2 System/System.Setup/TS3
-    x "$st" "{{s6}}/synthLAB.po" System/Tools/Tool035
-    cp build/msplay/MSPLAY "$st/System/Start#b30000"
+    just _ms-system "$st"
     typed() {   # copy file $1 into dir $2 with its ProDOS type (NAPS suffix)
       case "$1" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; *) return;; esac
       cp "$1" "$2/$(basename "$1")#$t"
@@ -443,6 +439,35 @@ msdisk: fetch-system6 fetch-cp2 msplay seq msbanks
     {{fit_image}} "$img" {{prefix}}.MS "$st" '"$cp2" add "$img" *'
     rm -rf "$st"
     "$cp2" catalog "$img" | grep -E '^Disk|blocks free'
+
+# The least of System 6.0.4 that runs MIDI Synth, booting into MSPLAY, staged into STAGE
+_ms-system stage:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cp2="$PWD/{{cp2}}"; st="{{stage}}"
+    x() { "$cp2" extract --preserve=naps --overwrite --exdir="$1" "${@:2}" >/dev/null; }
+    x "$st" "{{s6}}/System.Disk.po" ProDOS System/Start.GS.OS System/GS.OS System/GS.OS.Dev System/Error.Msg \
+      System/FSTs/Pro.FST System/FSTs/Char.FST System/Drivers/AppleDisk3.5 System/Drivers/Console.Driver System/System.Setup/Tool.Setup System/System.Setup/Resource.Mgr \
+      System/System.Setup/TS2 System/System.Setup/TS3
+    x "$st" "{{s6}}/synthLAB.po" System/Tools/Tool035
+    cp build/msplay/MSPLAY "$st/System/Start#b30000"
+
+# Volume experiment (src/migs/midisynth_voltest.py): a MIDI Synth disk that plays VOLTEST.SEQ,
+# then GSSquared plays it and the DOC volume register is read per step
+midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.MSVOL.PO"; st="$PWD/{{out}}/disks/msvolstage"
+    rm -rf "$st" "$img" && mkdir -p "$st/VOLTEST" "{{out}}/seq/voltest"
+    just _ms-system "$st"
+    uv run midisynth-voltest build -o {{out}}/seq/voltest
+    for f in {{out}}/seq/voltest/*; do case "$f" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; esac; cp "$f" "$st/VOLTEST/$(basename "$f")#$t"; done
+    uv run msdisk --game {{game}} "$st"
+    {{fit_image}} "$img" {{prefix}}.MSVOL "$st" '"$cp2" add "$img" *'
+    rm -rf "$st"
+    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-msvol.gs2 --name "{{label}} MIDI Synth volume test" --speed {{emu_speed}} \
+      --card 7=bazfast3 --disk 7:1={{prefix}}.MSVOL.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+    uv run midisynth-voltest run --config {{out}}/disks/{{lowercase(prefix)}}-msvol.gs2 --log {{out}}/seq/voltest/doc.jsonl
 
 # Boot the MIDI Synth disk in GSSquared (`just msdisk`)
 emu-ms speed=emu_speed: fetch-gssquared msdisk
