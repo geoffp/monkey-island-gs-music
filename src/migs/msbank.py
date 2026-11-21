@@ -19,6 +19,10 @@ Two instrument designs (`--design`), so they can be heard side by side:
 `--rom-envelope` (trial profile `pairs-rom-env`): each generator's envelope comes from the
 MT-32's own TVA data for its partials (mt32tva.py: Munt's envelope rules run on the control
 ROM's timbre, times the PCM ROM sample's own contour), not from the render's loudness.
+
+`--stereo-render` (trial profile `pairs-stereo-render`): each melodic sound not panned hard is
+sampled from Munt's stereo render instead (msstereorender.py): generator 1 its left channel,
+generator 2 its right, with long loops that keep its beating.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, mskeys, mt32, mt32rom, mt32tva, msstereo, msthin, msvolume, sounds
+from . import games, mskeys, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -217,29 +221,40 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 
 
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
-          rom_pcm=None):
+          rom_pcm=None, stereo_render: dict[int, int] | None = None):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
-    the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped)."""
+    the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
+    `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
+    (msstereorender: generator 1 the left channel, generator 2 the right)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, **kw)
     hold = spec.get("hold_seconds", 2.0)
-    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm) for m in spec["melodic"]}
+    stereo_render = stereo_render or {}
+    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm) for m in spec["melodic"]
+               if m["slot"] not in stereo_render}
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
     waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
              *(z.wave for z in drum_list)]
     reserve = spec.get("reserve_pages", 0)
+    sr = msstereorender.build_slots([m for m in spec["melodic"] if m["slot"] in stereo_render], stereo_render, ctrl,
+                                    render_note, hold, [len(w.data) for w in waves], FIRST_PAGE, 255 - reserve, log)
+    waves += [w for snd in sr.values() for w in snd.waves]
     pages = allocate(waves, FIRST_PAGE, 255 - reserve)
     used = sum(w.pages for w in waves)
-    loudest = max([p.s.loudness for ps in melodic.values() for p in ps] + [z.loudness for z in drum_list])
+    loudest = max([p.s.loudness for ps in melodic.values() for p in ps] + [z.loudness for z in drum_list]
+                  + [snd.loudness for snd in sr.values()])
     silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
     insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
-    beating = {m["slot"] for m in spec["melodic"] if m["program"] < 128 and beats(
+    beating = {m["slot"] for m in spec["melodic"] if m["slot"] in melodic and m["program"] < 128 and beats(
         mt32rom.Timbre.unpack(ctrl.timbre_bytes(m["program"])), melodic[m["slot"]], m["key"])}
     programs: dict[int, int] = {}
     drums: dict[int, list[int]] = {}
     for m in spec["melodic"]:
-        insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence)
         programs.update(dict.fromkeys(m["covers"], m["slot"]))
+        if m["slot"] in sr:
+            insts[m["slot"]] = sr[m["slot"]].instrument(pages, loudest)
+            continue
+        insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence)
         log(f"    slot {m['slot']:2d} {m['name']:<12} key {m['key']}: "
             + ", ".join(f"gen {i + 1} partials {p.mask:04b} ({p.s.loudness:.3f})" for i, p in enumerate(melodic[m["slot"]])))
     for slot, layout in kits.items():
@@ -330,6 +345,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --stereo: a pairs instrument whose partials beat stays on one side (msstereo.place)")
     ap.add_argument("--doc-volume", action="store_true",
                     help="remap wavelist volumes through the real DOC's measured volume curve (msvolume.py)")
+    ap.add_argument("--stereo-render", action="store_true",
+                    help="sample each melodic sound not panned hard from Munt's stereo render: generator 1 the left "
+                         "channel, generator 2 the right, long loops for sounds that beat (msstereorender.py)")
     ap.add_argument("--rom-envelope", action="store_true",
                     help="take each generator's envelope from the MT-32 ROM's TVA data, not the render (mt32tva.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
@@ -351,13 +369,18 @@ def main(argv: list[str] | None = None) -> int:
         notes, chan_prog = read_notes(path)[:2]
         spec = song_spec(shared, notes, chan_prog, name)
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''})")
+        pans = channel_pans(mido.MidiFile(path))
+        sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}
         bank, wb, programs, drums, drum_seconds, beating = build(
-            spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm)
+            spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:
-            placed = stereo_bank(bank, [(notes, chan_prog, channel_pans(mido.MidiFile(path)))], programs, drums, ctrl,
+            kept = {sl: bank.instruments[sl] for sl in sr_slots}    # placed by their own render
+            placed = stereo_bank(bank, [(notes, chan_prog, pans)], programs, drums, ctrl,
                                  beating=beating if args.keep_beating else set())
+            for sl, inst in kept.items():
+                bank.instruments[sl] = inst
             print(("    beating pairs kept on one side: " if args.keep_beating else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
             print("    stereo (left share): " + ", ".join(
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))

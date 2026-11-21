@@ -45,11 +45,11 @@ def timbre_sysex(data: bytes) -> list[int]:
 
 
 def _note_file(program: int | None, key: int, hold: float, velocity: int, volume: int,
-               setup: tuple[bytes, ...] = (), timbre: bytes | None = None) -> mido.MidiFile:
+               setup: tuple[bytes, ...] = (), timbre: bytes | None = None, pan: int = 64) -> mido.MidiFile:
     ch = RHYTHM_CH if program is None else MELODIC_CH
     trk = mido.MidiTrack([*(mido.Message("sysex", data=s) for s in setup), reverb_off(),
                           mido.Message("control_change", channel=ch, control=7, value=volume, time=0),
-                          mido.Message("control_change", channel=ch, control=10, value=64, time=0)])
+                          mido.Message("control_change", channel=ch, control=10, value=pan, time=0)])
     if timbre is not None:
         trk.append(mido.Message("sysex", data=timbre_sysex(timbre), time=0))
     elif program is not None:
@@ -77,22 +77,24 @@ def sound_tag(program: int | None, setup: tuple[bytes, ...] = (), timbre: bytes 
 
 def render(smf2wav: Path, roms: Path, cache: Path, *, program: int | None, key: int,
            hold: float, velocity: int = 100, volume: int = 100, setup: tuple[bytes, ...] = (),
-           timbre: bytes | None = None) -> np.ndarray:
+           timbre: bytes | None = None, pan: int = 64, stereo: bool = False) -> np.ndarray:
     """Render one note (melodic `program` on part 1, or rhythm `key` if program is None),
     held `hold` s at channel volume (CC7) `volume`. Mono float in [-1, 1) at SR. `setup`: the
     game's MT-32 driver start-up SysEx, sent first; `timbre`: a custom timbre (246 bytes) for
-    part 1, played instead of a preset."""
+    part 1, played instead of a preset. `pan`: the part's CC10 (MT-32 sense, 127 = left);
+    `stereo`: return the (n, 2) left/right render instead of their mean."""
     if program is not None and program >= 128 and timbre is None:
         raise ValueError(f"program {program} is a custom timbre, and no timbre data was given")
     tag = f"{sound_tag(program, setup, timbre)}-k{key}-h{hold}-v{velocity}"
     tag += f"-c{volume}" if volume != 100 else ""
+    tag += f"-n{pan}" if pan != 64 else ""
     wav = cache / f"{tag}.wav"
     if not wav.exists():
         cache.mkdir(parents=True, exist_ok=True)
         mid = cache / f"{tag}.{os.getpid()}.mid"         # per process: builds run side by side
         part = cache / f"{tag}.{os.getpid()}.part.wav"  # renamed when complete: an interrupted
         try:                                            # render never poisons the cache
-            _note_file(program, key, hold, velocity, volume, setup, timbre).save(mid)
+            _note_file(program, key, hold, velocity, volume, setup, timbre, pan).save(mid)
             subprocess.run([str(smf2wav), "--quiet", "-m", str(roms), "-f", "-o", str(part), str(mid)],
                            check=True, stdout=subprocess.DEVNULL)
             os.replace(part, wav)
@@ -102,8 +104,10 @@ def render(smf2wav: Path, roms: Path, cache: Path, *, program: int | None, key: 
     rate, data = wavfile.read(wav)
     if rate != SR:
         raise ValueError(f"{wav}: expected {SR} Hz, got {rate}")
-    x = data.astype(np.float64)
-    return (x.mean(axis=1) if x.ndim == 2 else x) / 32768.0
+    x = data.astype(np.float64) / 32768.0
+    if stereo:
+        return x if x.ndim == 2 else np.stack([x, x], axis=1)
+    return x.mean(axis=1) if x.ndim == 2 else x
 
 
 class Munt(NamedTuple):

@@ -49,6 +49,13 @@ stereo = true
 doc_volume = true
 folder = "Pairs.Thinned"
 
+[profiles.pairs-stereo-render]  # trial: pairs, but each sound not panned hard is sampled from Munt's stereo render:
+per_song = "pairs"        # generator 1 plays its left channel, generator 2 its right (src/migs/msstereorender.py),
+stereo_render = true      # long loops holding whole beat cycles where the song's DOC RAM allows (organs)
+stereo = true             # hard-panned sounds and kits: msstereo's placement
+doc_volume = true
+folder = "Pairs.StereoRnd"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute
