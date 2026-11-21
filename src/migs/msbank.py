@@ -139,7 +139,7 @@ def score_db(m: dict, parts: list[Part], render_note) -> float:
         gain = np.sqrt(np.mean(ref[held] ** 2) / max(float(np.mean(got[held] ** 2)), 1e-12))
         d = docsim2.distance(docsim2.loudness_pattern(ref), docsim2.loudness_pattern(got * gain),
                              mod_weight=1.0, live_weight=0.2)
-        out.append(docsim2.db(d))
+        out.append(docsim2.amp_db(d))
     return float(np.mean(out))
 
 
