@@ -36,7 +36,7 @@ per_song = "best"         # inner chord notes give way before bass, lead and dru
 thin = true               # never has to steal
 folder = "Best.Thin"
 
-[profiles.best-stereo]    # trial: best-thin, with each instrument and kit zone panned as the MT-32
+[profiles.best-stereo]    # THE DEFAULT MIDI Synth profile (user, 2026-11-21: "the stereo imaging sounds great"): best-thin, with each instrument and kit zone panned as the MT-32
 per_song = "best"         # pans it (src/migs/msstereo.py; needs a stereo card, or GSSquared)
 thin = true
 stereo = true

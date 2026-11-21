@@ -521,3 +521,8 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.
 - Whether MIDI Synth honours `t_channel` from the file, or only synthLAB/synthfile apply it via `TrackToChan`. (Our files will put events on the right channels directly, so it doesn't matter.)
 - The voice-stealing priority rules (the ERS only says "least noticeable").
+
+## Verdicts and defaults (2026-11-21)
+- **Heard (user, 2026-11-21):** the stereo imaging (`best-stereo`, folder Best.Stereo) "sounds great": it is the **default MIDI Synth profile** (best + thinning + stereo). `Best.Thin` is the same without stereo; `Best` is the unthinned design (thinning is applied only by the `thin = true` profiles: best-thin, best-stereo, best-real).
+- **Heard:** `Best.Real` (`doc_volume`) doesn't sound bad in the emulator, but isn't adopted: the user doesn't want to overcorrect.
+- **Does MIDI Synth already correct for the DOC's volume curve?** From `just midisynth-voltest` (above): no. The register it writes is linear in the wavelist volume at full velocity and CC7 (32 -> 32, 64 -> 64, 127 -> 125), with a floor of 16. Velocity is mildly concave (vel 64 -> 57% of full at gain 0, vel 32 -> 35%), which is a velocity curve, not a DOC compensation. So the real chip's non-linearity (docs/es5503.md, config/doc-volume.toml) is uncompensated, and any correction would be ours. Whether the stock banks were tuned by ear on real hardware isn't known.
