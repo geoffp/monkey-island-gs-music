@@ -21,20 +21,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import re
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import mido
 
 from . import games, imuse, mt32, ro, scumm_v5
-from .imuse import read_timbres  # noqa: F401  (re-exported: the NTP build reads what this writes)
 from .ro import Kind
 from .scumm_v4 import HEADER, Game
+from .tomlout import toml_str
 
 PAN, VOLUME, REVERB = 10, 7, 91              # controller numbers
 
@@ -99,12 +98,6 @@ class Context:
         return mt32.MT32_TO_GM[program]
 
 
-def roland_dt1(addr: int, data: bytes) -> bytes:
-    """A Roland DT1 SysEx (from the 0x41 byte) writing `data` at 7-bit address `addr`."""
-    a = bytes([(addr >> 14) & 0x7F, (addr >> 7) & 0x7F, addr & 0x7F])
-    return bytes([0x41, 0x10, 0x16, 0x12]) + a + data + bytes([(128 - sum(a + data) % 128) % 128])
-
-
 def timbre_temp_addr(part: int) -> int:
     """MT-32 timbre temporary area of part 1-8 (04 00 00, 246 bytes each), as a 7-bit address."""
     linear = (0x04 << 14) + (part - 1) * imuse.TIMBRE_BYTES
@@ -144,12 +137,18 @@ def _gm_channel_defaults(ch: int) -> list[ro.Event]:
     return evs
 
 
-def _deltas(ticks: Iterable[int]) -> Iterator[int]:
-    """Absolute ticks -> MIDI delta times."""
-    last = 0
-    for t in ticks:
-        yield t - last
-        last = t
+BENDER_RANGE = 16    # semitones: IMuseDriver_MT32::initDevice writes it into every patch
+
+
+def bender_range_sysex() -> list[bytes]:
+    """MT-32: bender range 16 in patch memory 05 00 00 (8 bytes a patch, the range at offset 4)
+    for all 128 patches, as ScummVM's iMUSE MT-32 driver sets up before a song."""
+    return [mt32.roland_dt1(0x014004 + (i << 3), bytes([BENDER_RANGE])) for i in range(128)]
+
+
+def _gm_bend_range(ch: int) -> list[ro.Event]:
+    """GM: the same 16-semitone range by RPN 0 (pitch bend sensitivity)."""
+    return [ro.Event(0, Kind.CC, ch, a, b) for a, b in ((101, 0), (100, 0), (6, BENDER_RANGE), (38, 0))]
 
 
 def _message(ev: ro.Event, time: int) -> mido.Message:
@@ -160,6 +159,8 @@ def _message(ev: ro.Event, time: int) -> mido.Message:
             return mido.Message("control_change", channel=ev.channel, control=ev.a, value=ev.b, time=time)
         case Kind.PROGRAM:
             return mido.Message("program_change", channel=ev.channel, program=ev.a, time=time)
+        case Kind.BEND:
+            return mido.Message("pitchwheel", channel=ev.channel, pitch=ev.a, time=time)
     raise ValueError(f"no MIDI message for {ev.kind}")
 
 
@@ -172,7 +173,7 @@ def _channel_track(events: list[ro.Event], end_tick: int, name: str, ctx: Contex
             trk.append(mido.MetaMessage("text", text=timbre_text(ev.channel, ev.a, tb.name if tb else ""),
                                         time=ev.tick - last))
             if tb and ev.channel in imuse.MT32_PARTS:
-                trk.append(mido.Message("sysex", data=roland_dt1(timbre_temp_addr(ev.channel), tb.data), time=0))
+                trk.append(mido.Message("sysex", data=mt32.roland_dt1(timbre_temp_addr(ev.channel), tb.data), time=0))
         else:
             trk.append(_message(ev, ev.tick - last))
         last = ev.tick
@@ -192,6 +193,8 @@ def _conductor(song: Song, gm: bool, ctx: Context | None = None) -> mido.MidiTra
         trk.append(mido.Message("sysex", data=[0x7E, 0x7F, 0x09, 0x01], time=0))  # GM System On
     else:
         trk += [mido.Message("sysex", data=s, time=0) for s in (ctx.init if ctx else [])]
+        if any(ev.kind == Kind.BEND for ev in t.events):
+            trk += [mido.Message("sysex", data=s, time=0) for s in bender_range_sysex()]
     events = [(ev.tick, mido.MetaMessage("marker", text=f"A{ev.channel:X}")) for ev in t.events if ev.kind == Kind.MARKER]
     if t.loops:
         events = [(t.loop_start, mido.MetaMessage("marker", text="loopStart")), *events,
@@ -226,7 +229,8 @@ def build_midi(song: Song, gm: bool, ctx: Context | None = None) -> mido.MidiFil
             by_ch[ev.channel].append(ev)
     for ch, evs in sorted(by_ch.items()):
         if gm:
-            evs = _gm_channel_defaults(ch) + [e for e in (_gm_transform(e, ctx) for e in evs) if e]
+            bends = _gm_bend_range(ch) if any(e.kind == Kind.BEND for e in evs) else []
+            evs = _gm_channel_defaults(ch) + bends + [e for e in (_gm_transform(e, ctx) for e in evs) if e]
         name = f"Ch {ch + 1} {_track_label(ch, evs, gm, ctx)}".strip()
         mf.tracks.append(_channel_track(evs, song.track.end_tick, name, ctx))
     return mf
@@ -287,10 +291,6 @@ def channel_stats(events: list[ro.Event]) -> dict[int, ChannelStats]:
     return dict(stats)
 
 
-def _toml_str(s: str) -> str:
-    return json.dumps(s, ensure_ascii=False)    # JSON strings are valid TOML basic strings
-
-
 def _toml_bool(b: bool) -> str:
     return "true" if b else "false"
 
@@ -305,8 +305,8 @@ def _channel_notes(ch: int, s: ChannelStats, ctx: Context | None = None) -> list
             ctx = ctx or Context()
             p = s.programs[0]
             gm = ctx.gm_program(p)
-            out += [f"mt32_program = {p}", f"mt32_name = {_toml_str(ctx.name(p))}",
-                    f"gm_program = {gm}", f"gm_name = {_toml_str(mt32.GM_NAMES[gm])}"]
+            out += [f"mt32_program = {p}", f"mt32_name = {toml_str(ctx.name(p))}",
+                    f"gm_program = {gm}", f"gm_name = {toml_str(mt32.GM_NAMES[gm])}"]
             if p >= 128:
                 out.append("custom_timbre = true")
             if len(s.programs) > 1:
@@ -326,7 +326,7 @@ def _channel_notes(ch: int, s: ChannelStats, ctx: Context | None = None) -> list
         for k in keys:
             name = (mt32.GM_DRUM_NAMES.get(k, "?") if k in mt32.MT32_RHYTHM_KEYS
                     else "UNMAPPED (silent on MT-32)")
-            out.append(f"{k} = [{s.keys[k]}, {_toml_str(name)}]")
+            out.append(f"{k} = [{s.keys[k]}, {toml_str(name)}]")
     return out
 
 
@@ -340,9 +340,9 @@ def patch_notes(song: Song, ctx: Context | None = None) -> str:
         "",
         "[song]",
         f"sound_id = {song.sound_id}",
-        f"name = {_toml_str(song.name)}",
+        f"name = {toml_str(song.name)}",
         f"duplicates = {song.duplicates}",
-        f"source = {_toml_str(source)}",
+        f"source = {toml_str(source)}",
         f"ro_bytes = {song.size}",
         f"ticks_per_beat = {t.ppqn}",
         f"tempo_us_per_beat = {t.tempo_us}",
@@ -356,7 +356,7 @@ def patch_notes(song: Song, ctx: Context | None = None) -> str:
         f"max_polyphony = {total_polyphony(t.events)}",
     ]
     if song.ignored:
-        out.append(f"not_followed = {{ {', '.join(f'{_toml_str(k)} = {v}' for k, v in sorted(song.ignored.items()))} }}")
+        out.append(f"not_followed = {{ {', '.join(f'{toml_str(k)} = {v}' for k, v in sorted(song.ignored.items()))} }}")
     for ch, s in sorted(channel_stats(t.events).items()):
         out += _channel_notes(ch, s, ctx)
     return "\n".join(out) + "\n"
@@ -449,7 +449,7 @@ def timbres_toml(timbres: list[imuse.Timbre], gm: dict[str, int]) -> str:
            "# migs.extract_music. `program` is the id the MIDI files and the NTP build use for it;",
            "# `data` is the 246-byte timbre (MT-32 timbre temporary area layout).", ""]
     for i, tb in enumerate(timbres):
-        out += ["[[timbre]]", f"program = {128 + i}", f"name = {_toml_str(tb.name)}", f'key = "{tb.key}"',
+        out += ["[[timbre]]", f"program = {128 + i}", f"name = {toml_str(tb.name)}", f'key = "{tb.key}"',
                 *([f"gm_program = {gm[tb.name]}"] if tb.name in gm else []), f'data = "{tb.data.hex()}"', ""]
     return "\n".join(out)
 

@@ -28,13 +28,30 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import ro
+from . import docvolume, ro
+from .audio import rms
+from .mt32 import RHYTHM_CHANNEL as RHYTHM
 from .ntpsamples import NOTES, ModSample
 
 ROWS = 64                                 # rows per pattern
-RHYTHM = 9
-CELL_EMPTY = (0, 0, -1, 0)                # note, instrument, effect (-1: none), parameter
-FX_JUMP, FX_VOLUME, FX_BREAK, FX_EXTENDED, FX_SPEED = 0xB, 0xC, 0xD, 0xE, 0xF
+
+
+def _release_gain(s: ModSample, t):
+    """The sample's release curve (`rel_g`, one point per 10 ms after note-off) at time(s) `t`; 0 past its end."""
+    return np.interp(t, np.arange(len(s.rel_g)) * 0.01, s.rel_g, right=0.0)
+
+
+def _tempo_for(speed: int, row_s: float) -> int:
+    """The MOD tempo (BPM) at which rows of `row_s` seconds take `speed` ticks each."""
+    return round(2.5 * speed / row_s)
+
+
+def _option(song_cfg: dict, cfg: dict, key: str, default=None):
+    """A setting: the song's own if it has one, else the build's, else `default`."""
+    return song_cfg.get(key, cfg.get(key, default))
+NOTE, INST, FX, PARAM = range(4)         # a cell's fields: note, instrument, effect (-1: none), parameter
+CELL_EMPTY = (0, 0, -1, 0)
+FX_SLIDE, FX_JUMP, FX_VOLUME, FX_BREAK, FX_EXTENDED, FX_SPEED = 0xA, 0xB, 0xC, 0xD, 0xE, 0xF
 NOTE_DELAY = 0xD0                         # EDx: delay the note by x ticks
 
 
@@ -243,6 +260,7 @@ class Report:
     loop_tempo_kept: bool = False        # no free cell on pass row 1 for the start tempo
     loop_jump_over_volume: bool = False  # the Bxx took a sustain volume step's cell
     melodic_cap: int | None = None   # planned 2-oscillator track cap (plan_tracks); None: first come
+    played: dict = field(default_factory=dict)  # (sample, table note, key) -> melodic notes played (tuning_report)
     borrow: str = ""                 # drum-path borrowing order plan_tracks chose ("last" / "first")
 
 
@@ -256,29 +274,14 @@ def tempo_commands(ideal: float | Callable[[int], float], speed: int, rows: int,
     tempos around each row's ideal."""
     if callable(ideal):
         return _tempo_commands_map(ideal, speed, rows, can_set, tol)
-    lo, hi = math.floor(ideal), math.ceil(ideal)
-    row_ideal = 2.5 * speed / ideal
-    if lo == hi:
-        return [(0, lo)]
-    cur = lo if ideal - lo >= 0.5 else hi
-    out = [(0, cur)]
-    err = 0.0                                            # actual - ideal time at the start of row r
-    for r in range(1, rows):
-        err += 2.5 * speed / cur - row_ideal
-        want = cur
-        if err > tol:
-            want = hi                                    # running late: shorter rows
-        elif err < -tol:
-            want = lo
-        if want != cur and can_set(r):
-            cur = want
-            out.append((r, cur))
-    return out
+    return _tempo_commands_map(lambda r: ideal, speed, rows, can_set, tol, clamp=lambda v: v)
 
 
 def _tempo_commands_map(ideal_at: Callable[[int], float], speed: int, rows: int,
-                        can_set: Callable[[int], bool], tol: float) -> list[tuple[int, int]]:
-    clamp = lambda v: max(32, min(255, v))
+                        can_set: Callable[[int], bool], tol: float,
+                        clamp: Callable[[int], int] = lambda v: max(32, min(255, v))) -> list[tuple[int, int]]:
+    """tempo_commands for an ideal that follows the row; tempos are clamped to what NTP reads as a
+    tempo (`clamp`: 32-255, since Fxx below 32 sets the speed)."""
     i0 = ideal_at(0)
     cur = clamp(math.floor(i0) if i0 - math.floor(i0) >= 0.5 else math.ceil(i0))
     out = [(0, cur)]
@@ -331,15 +334,15 @@ class Grid:
     def free(self, tr: int, row: int) -> bool:
         """No note and no effect."""
         c = self.cells[tr].get(row)
-        return c is None or (c[0] == 0 and c[2] < 0)
+        return c is None or (c[NOTE] == 0 and c[FX] < 0)
 
     def effect_free(self, tr: int, row: int) -> bool:
         c = self.cells[tr].get(row)
-        return c is None or c[2] < 0
+        return c is None or c[FX] < 0
 
     def set_effect(self, tr: int, row: int, effect: int, param: int) -> list[int]:
         c = self.get(tr, row)
-        c[2], c[3] = effect, param
+        c[FX], c[PARAM] = effect, param
         return c
 
 
@@ -426,7 +429,7 @@ def _fit_rows(notes: list[Note], unit_s: float, rpu: int, cfg: dict, song_cfg: d
     Not below `row_fit_min_ms` (default 30: speed 3 at MOD tempo 250), nor past 120 patterns.
     A song opts out with its own `row_fit = "grid"` (song_cfg arrives with the defaults merged
     in, so its `rows_per_unit` can't tell a song's choice from the default)."""
-    opt = lambda k, d: song_cfg.get(k, cfg.get(k, d))
+    opt = functools.partial(_option, song_cfg, cfg)
     if opt("row_fit", "grid") != "short-notes":
         return rpu
     lengths = [n.off - n.t for n in notes if n.channel != RHYTHM]
@@ -449,13 +452,19 @@ def _timing(notes: list[Note], cfg: dict, song_cfg: dict, tb: Timebase = RO_TIME
     rpu = _fit_rows(notes, unit * tb.tick_s, rpu, cfg, song_cfg)
     row_s = unit * tb.tick_s / rpu
     # MOD tempo 32-255: change the speed (ticks per row) until the tempo fits
-    tempo = round(2.5 * speed / row_s)
+    tempo = _tempo_for(speed, row_s)
     while tempo > 255:
         speed -= 1
-        tempo = round(2.5 * speed / row_s)
+        tempo = _tempo_for(speed, row_s)
     while tempo < 32:
         speed += 1
-        tempo = round(2.5 * speed / row_s)
+        tempo = _tempo_for(speed, row_s)
+    # `tick_max_ms` (with release_slides): more ticks while a tick is longer, so a slide falls in
+    # finer steps and EDx places notes finer; rows and pattern data stay the same
+    tick_max = _option(song_cfg, cfg, "tick_max_ms")
+    while tick_max and row_s / speed > tick_max / 1000 and speed < 15 and _tempo_for(speed + 1, row_s) <= 255:
+        speed += 1
+        tempo = _tempo_for(speed, row_s)
     shift = (row_s - (phase * tb.tick_s) % row_s) % row_s + row_s      # grid aligned, >= 1 row lead-in
     return _Timing(row_s, speed, tempo, shift, song_cfg.get("quantize", cfg["quantize"]))
 
@@ -470,21 +479,68 @@ class _Track:
     chan: int = -1              # MIDI channel of the current note
 
 
+SLIDE_FLOOR_DB = -45.0    # plan_release: levels below this count as this (silence is silence)
+
+
+def plan_release(target: np.ndarray, w: int, wmap: list[int], levels: list[float], speed: int,
+                 free: list[bool]) -> list[tuple[int | None, int, int]]:
+    """Release rows, one per `free` entry: (effect, parameter, written volume at the row's end).
+    `target`: the wanted amplitude per tick (re volume 64), speed ticks a row; `w`: the written
+    volume playing when the release starts; `wmap`: wanted linear volume -> written; `levels`:
+    amplitude of each written volume (the measured curve or linear). Each row takes, of a Cxx
+    (any wanted volume, flat over the row) and a slide A0y (y = 1..15: the written volume falls
+    by y on ticks 1..speed-1, as NTP and ProTracker play it), the one whose ticks are nearest
+    the target in dB. A row that isn't free keeps playing what it played (effect None)."""
+    db = lambda a: np.maximum(20 * np.log10(np.maximum(a, 1e-9)), SLIDE_FLOOR_DB)
+    lv = np.asarray(levels, dtype=np.float64)
+    j = np.arange(speed)
+    out = []
+    for i, ok in enumerate(free):
+        want = db(target[i * speed:(i + 1) * speed])
+        if not ok:
+            out.append((None, 0, w))
+            continue
+        best = None
+        for v in sorted(set(wmap)):
+            cost = float(np.sum((db(np.full(speed, lv[v])) - want) ** 2))
+            if best is None or cost < best[0]:
+                best = (cost, FX_VOLUME, wmap.index(v), v)
+        for y in range(1, 16):
+            ws = np.maximum(w - j * y, 0)
+            cost = float(np.sum((db(lv[ws]) - want) ** 2))
+            if cost < best[0]:
+                best = (cost, FX_SLIDE, y, int(ws[-1]))
+        _, eff, par, w = best
+        out.append((eff, par, w))
+    return out
+
+
 class _Arranger:
     """One conversion's state: the grid, its tracks (grid.cells[i] <-> tracks[i]) and the
     options, which come from the song's config, then the defaults."""
 
     def __init__(self, samples: list[ModSample], cfg: dict, song_cfg: dict, rep: Report):
         self.samples, self.rep = samples, rep
-        self.opt = lambda k, default=None: song_cfg.get(k, cfg.get(k, default))
+        self.opt = functools.partial(_option, song_cfg, cfg)
         self.budget = self.opt("oscillators", 31)
         self.mel_cap = song_cfg.get("melodic_tracks")    # None: first come; else 2-osc tracks <= this,
         self.grid = Grid(0)                              # 1-osc tracks <= budget - 2 x this
         self.tracks: list[_Track] = []
         self.osc_used = 0
         self.rest = next((i for i, x in enumerate(samples) if x.kind == "rest"), None)
+        self.slides = None                               # release_slides: (written volume map, levels)
+        if self.opt("release_slides", False):
+            measured = self.opt("doc_volume", "linear") == "measured"
+            self.slides = (docvolume.measured_map() if measured else list(range(65)),
+                           docvolume.written_levels(docvolume.CURVE if measured else None))
 
     # --- tracks
+
+    def put_rest(self, c: list[int], mute: bool = False) -> None:
+        """Make cell `c` play the rest sample (ends what the track played); `mute`: with C00 too."""
+        c[NOTE], c[INST] = self.samples[self.rest].base_note + 1, self.rest + 1
+        if mute:
+            c[FX], c[PARAM] = FX_VOLUME, 0
 
     def level_at(self, tr: int, r: int) -> int:
         """MOD volume track `tr` plays at row r: its latest Cxx (or a delayed note's default)."""
@@ -493,11 +549,11 @@ class _Arranger:
             c = cells.get(rr)
             if c is None:
                 continue
-            if c[2] == FX_VOLUME:
-                return c[3]
-            if c[0] and c[1]:
-                return self.samples[c[1] - 1].default_volume
-        return 0
+            if c[FX] == FX_VOLUME:
+                return c[PARAM]
+            if c[NOTE] and c[INST]:
+                return self.samples[c[INST] - 1].default_volume
+        return 0                    # (a release slide, FX_SLIDE, reads as the Cxx it slides from)
 
     def new_track(self, kind: str) -> int:
         self.grid.cells.append({})
@@ -571,27 +627,19 @@ class _Arranger:
         s = self.samples[t.inst - 1]
         if s.kind == "rest" or (not s.loop_len and t.oneshot_end <= (r - 1) * row_s):
             return False
-        for rr in range(r - 1, -1, -1):
-            c = self.grid.cells[tr].get(rr)
-            if c is None:
-                continue
-            if c[0] and c[1] and self.samples[c[1] - 1].kind == "rest":
-                return False
-            if c[2] == FX_VOLUME:
-                return c[3] > 0
-            if c[0] and c[1]:
-                return self.samples[c[1] - 1].default_volume > 0
-        return False
+        # (a rest cell reads as 0 here: a rest's default volume is 0, and every Cxx written on a rest
+        # cell while notes are placed is C00; `finish` may put a rest over a Cxx, but runs after this)
+        return self.level_at(tr, r - 1) > 0
 
     def halt_before(self, tr: int, r: int) -> bool:
         """Halt track tr on row r-1 (the rest + C00) so a delayed note at r finds nothing
         sounding: NTP writes that note's default volume at tick 0, to whatever plays then (see
         docs/ninjatrackerplus.md "Ghosts"). False when row r-1 starts a note (nothing to cut it with)."""
         c = self.grid.cells[tr].get(r - 1)
-        if self.rest is None or (c is not None and c[0]):
+        if self.rest is None or (c is not None and c[NOTE]):
             return False
         c = self.grid.get(tr, r - 1)
-        c[0], c[1], c[2], c[3] = self.samples[self.rest].base_note + 1, self.rest + 1, FX_VOLUME, 0
+        self.put_rest(c, mute=True)
         return True
 
     def preceding_silent(self, tr: int, s: ModSample, si: int, r: int, row_s: float) -> bool:
@@ -606,8 +654,9 @@ class _Arranger:
                        hyst: float, max_rise_db: float = 0.0) -> int:
         """Envelope rows until note-off, then the release; returns the last row written. A
         melodic one-shot (no loop) is silent once its sample ends: it holds the track only until
-        then (or its note-off, if earlier), carries its own decay (no envelope rows), and needs
-        a release only when the note-off comes first.
+        then (or its note-off, if earlier), carries its own decay (no envelope rows; a flattened
+        long one-shot, `long_shots`, gets its decay as rows), and needs a release only when the
+        note-off comes first.
 
         `max_rise_db` (> 0) limits how far a sustain row rises above the previous one (at least
         one volume step): the DOC applies a volume at once, with no ramp, so a beating contour
@@ -626,8 +675,11 @@ class _Arranger:
         t_loop = s.env_t[0] * slower
         last, prev = r, None
         k = 10 ** (max_rise_db / 20) if max_rise_db > 0 else None
-        for rr in range(r + 1, r_off if oneshot_end is None else r + 1):
-            target = vf * env_at(s, (rr - r) * row_s, row_s, t_loop)
+        flat = s.shot_env and len(s.env_t) > 1          # a flattened long one-shot: its decay is the rows'
+        for rr in range(r + 1, r_off if oneshot_end is None or flat else r + 1):
+            # (in sample time for a flattened one-shot: a lower note stretches its decay too)
+            target = vf * (env_at(s, (rr - r) * row_s / slower, row_s / slower, s.env_t[0]) if flat
+                           else env_at(s, (rr - r) * row_s, row_s, t_loop))
             # hysteresis: a slowly moving target near x.5 made the volume flicker between
             # neighbours (4-5-4: ~2 dB steps at low volumes), heard as choppy sustains
             if prev is not None and abs(target - prev) < hyst:
@@ -645,6 +697,11 @@ class _Arranger:
             v_off = min(v_off, prev)        # release from the (limited) level that plays, never a jump up
         steps = max(1, int(round(len(s.rel_g) * 0.01 / row_s)))
         mean_rows = self.opt("release_rows", "mean") == "mean"   # "start": before 2026-11-12
+        if self.slides is not None and (oneshot_end is None or cut):
+            last = self.write_release_slides(tr, s, r_off, v_off, steps, timing)
+            if not s.loop_len:
+                last = max(last, r_off - 1)
+            return last
         for i in range(steps + 1 if oneshot_end is None or cut else 0):
             rr = r_off + i
             if i >= steps:
@@ -653,21 +710,59 @@ class _Arranger:
                 # a row holds one volume: the release's RMS gain over the row, not its first instant
                 # (Elec Org 2 falls 20 dB in 10 ms; its first 110 ms row averages 0.31, not 1.0)
                 ts = np.linspace(i * row_s, (i + 1) * row_s, 12)
-                gg = float(np.sqrt(np.mean(np.interp(ts, np.arange(len(s.rel_g)) * 0.01, s.rel_g, right=0.0) ** 2)))
+                gg = rms(_release_gain(s, ts))
             else:
-                gg = float(np.interp(i * row_s, np.arange(len(s.rel_g)) * 0.01, s.rel_g, right=0.0))
+                gg = float(_release_gain(s, i * row_s))
             vv = max(0, min(64, round(v_off * gg)))
-            if self.grid.effect_free(tr, rr) and self.grid.cells[tr].get(rr, CELL_EMPTY)[0] == 0:
+            if self.grid.free(tr, rr):
                 c = self.grid.set_effect(tr, rr, FX_VOLUME, vv)
                 if vv == 0 and self.rest is not None and self.tracks[tr].kind == "melodic":
                     # replace the silent loop with the rest (ntpsamples.rest_sample)
-                    c[0], c[1] = self.samples[self.rest].base_note + 1, self.rest + 1
+                    self.put_rest(c)
                     self.rep.halted += 1                  # (the track keeps the note's sample: choice unchanged)
             last = rr
             if vv == 0:
                 break
         if not s.loop_len:
             last = max(last, r_off - 1)                   # sounding until its sample (or note) ends
+        return last
+
+    def write_release_slides(self, tr: int, s: ModSample, r_off: int, v_off: float, steps: int,
+                             timing: _Timing) -> int:
+        """The release as `release_slides` writes it: each of its `steps` rows is a set volume
+        (Cxx) or a slide down (A0y: the player lowers the written volume by y on each tick after
+        the first), whichever plays nearer the MT-32's release tick by tick (plan_release); then
+        a row at 0, the rest on a melodic track. A release falls within a row: as rows (MI2 177:
+        141 ms) it was one flat step at its mean, heard as a held note where the MT-32 plucks.
+        Returns the last row written."""
+        wmap, levels = self.slides
+        speed, tick = timing.speed, timing.tick_s
+        n = steps * speed
+        ts = (np.arange(n)[:, None] + np.linspace(0, 1, 6)[None, :]) * tick
+        g = _release_gain(s, ts)
+        target = v_off / 64 * np.sqrt(np.mean(g ** 2, axis=1))          # per tick, re volume 64
+        w = wmap[max(0, min(64, self.level_at(tr, r_off - 1)))]
+        free = [self.grid.free(tr, r_off + i)
+                for i in range(steps)]
+        last = r_off
+        for i, (eff, par, w) in enumerate(plan_release(target, w, wmap, levels, speed, free)):
+            rr = r_off + i
+            if eff is not None:
+                self.grid.set_effect(tr, rr, eff, par)
+            last = rr
+            if eff == FX_VOLUME and par == 0:
+                break
+        else:
+            rr = r_off + steps
+            if self.grid.free(tr, rr):
+                self.grid.set_effect(tr, rr, FX_VOLUME, 0)
+                last = rr
+            else:
+                return last
+        c = self.grid.cells[tr].get(last, CELL_EMPTY)
+        if c[FX] == FX_VOLUME and c[PARAM] == 0 and self.rest is not None and self.tracks[tr].kind == "melodic":
+            self.put_rest(c)                                   # the rest ends it
+            self.rep.halted += 1
         return last
 
     # --- finishing
@@ -688,7 +783,7 @@ class _Arranger:
             tail = sorted(r for r in cells if r >= end_row)
             if not tail:
                 continue
-            first = min((r for r, c in cells.items() if start_row <= r < end_row and c[0] and c[1] != rest),
+            first = min((r for r, c in cells.items() if start_row <= r < end_row and c[NOTE] and c[INST] != rest),
                         default=end_row)
             before = [cells[r] for r in sorted(cells) if r < start_row]
             idle = not before or before[-1][1] == rest or (before[-1][0] == 0 and before[-1][2:] == [FX_VOLUME, 0])
@@ -697,7 +792,7 @@ class _Arranger:
                 c = cells.pop(r)
                 if cut:
                     continue
-                if c[0] and c[1] != rest:
+                if c[NOTE] and c[INST] != rest:
                     self.rep.loop_cut += 1
                     cut = True
                     continue
@@ -711,18 +806,24 @@ class _Arranger:
             if stuck and self.rest is not None and self.tracks[tr].kind == "melodic" \
                     and not cells.get(end_row - 1, CELL_EMPTY)[0]:
                 c = self.grid.get(tr, end_row - 1)
-                c[0], c[1], c[2], c[3] = self.samples[self.rest].base_note + 1, self.rest + 1, FX_VOLUME, 0
+                self.put_rest(c, mute=True)
                 self.rep.loop_halted += 1
 
     def _overwritable(self, row: int) -> int | None:
         """A track whose effect cell on `row` can take a control command: a free one, else a
-        sustain volume step (no note starts there), else None."""
+        sustain volume step (no note starts there), else a new control-only track if an
+        oscillator is left, else None. MI2's 122 (real-IIgs volumes, 2026-11-16) had a note
+        or a volume step at a note start on every track of its pass's last row."""
         tracks = range(len(self.grid.cells))
         free = next((t for t in tracks if self.grid.effect_free(t, row)), None)
         if free is not None:
             return free
-        return next((t for t in tracks if self.grid.cells[t][row][0] == 0
-                     and self.grid.cells[t][row][2] == FX_VOLUME), None)
+        step = next((t for t in tracks if self.grid.cells[t][row][NOTE] == 0
+                     and self.grid.cells[t][row][FX] == FX_VOLUME), None)
+        if step is None and self.osc_used + 1 <= self.budget:
+            step = self.new_track("drum")
+            self.rep.tracks_used, self.rep.oscillators = len(self.grid.cells), self.osc_used
+        return step
 
     def fit_pass(self, timing: _Timing, changes: list[tuple[int, int]], start_row: int, end_row: int,
                  loop_s: float) -> None:
@@ -744,16 +845,16 @@ class _Arranger:
                 before += per_row / cur
             tp = round(k * per_row / max(loop_s - before, 1e-6))
             free = [t for t in tracks if grid.effect_free(t, j0) or
-                    (grid.cells[t][j0][2] == FX_SPEED and (j0, grid.cells[t][j0][3]) in changes)]
+                    (grid.cells[t][j0][FX] == FX_SPEED and (j0, grid.cells[t][j0][PARAM]) in changes)]
             if 32 <= tp <= 255 and len(free) >= (2 if j0 == end_row - 1 else 1):
                 break
         else:
             raise ValueError(f"no tempo makes the pass last {loop_s:.3f} s")
         for r, old in changes:
             if r >= j0:                                    # take back the dithering there
-                tr = next(t for t in tracks if grid.cells[t].get(r, CELL_EMPTY)[2] == FX_SPEED
-                          and grid.cells[t][r][3] == old)
-                grid.cells[tr][r][2], grid.cells[tr][r][3] = -1, 0
+                tr = next(t for t in tracks if grid.cells[t].get(r, CELL_EMPTY)[FX] == FX_SPEED
+                          and grid.cells[t][r][PARAM] == old)
+                grid.cells[tr][r][FX], grid.cells[tr][r][PARAM] = -1, 0
         tr = next(t for t in tracks if grid.effect_free(t, j0))
         grid.set_effect(tr, j0, FX_SPEED, tp)
         rep.loop_err_ms = 1000 * (before + k * per_row / tp - loop_s)
@@ -834,10 +935,10 @@ class _Arranger:
         for t in tracks:
             if self.rest is None or self.tracks[t].kind != "melodic":
                 continue
-            first = min((r for r, c in grid.cells[t].items() if c[0] and c[1] != rest), default=None)
-            if first and grid.cells[t][first][2] == FX_EXTENDED and grid.cells[t][first][1]:
+            first = min((r for r, c in grid.cells[t].items() if c[NOTE] and c[INST] != rest), default=None)
+            if first and grid.cells[t][first][FX] == FX_EXTENDED and grid.cells[t][first][INST]:
                 c = grid.get(t, first - 1)
-                c[0], c[1] = self.samples[self.rest].base_note + 1, self.rest + 1
+                self.put_rest(c)
                 rep.halted += 1
         if loop is None:
             # The song ends on its last row with F00 (stop). Not D00, nor the end of the order
@@ -955,7 +1056,7 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
                 continue
             si, note_idx = hit[:2]
         else:
-            si = sample_for(programs, program_of(n, chan_prog), n.key)
+            si = sample_of(n)
             if si is None:
                 rep.dropped += 1
                 continue
@@ -963,6 +1064,7 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
             note_idx = s0.base_note + (n.key - s0.key0)
             if not 0 <= note_idx < NOTES:            # outside the table: fold by octaves
                 note_idx += 12 * ((0 - note_idx) // 12 + 1) if note_idx < 0 else -12 * ((note_idx - NOTES) // 12 + 1)
+            rep.played[si, note_idx, n.key] = rep.played.get((si, note_idx, n.key), 0) + 1
         s = samples[si]
         r, d = timing.place(n.t)
         if pass_end is not None and r > pass_end:
@@ -1070,9 +1172,9 @@ def plan_tracks(path: Path, samples, programs, drums, cfg: dict, song_cfg: dict,
     Tried for both drum-path borrowing orders ("last": open a 1-oscillator track while the
     budget allows; "first": reuse an idle 2-oscillator track first, which often needs fewer
     tracks), each with the melodic-track cap search of _plan_split."""
-    if not song_cfg.get("track_plan", cfg.get("track_plan", True)):
+    if not _option(song_cfg, cfg, "track_plan", True):
         return convert_song(path, samples, programs, drums, cfg, song_cfg, cc7)
-    borrow = song_cfg.get("drum_borrow", cfg.get("drum_borrow", "last"))
+    borrow = _option(song_cfg, cfg, "drum_borrow", "last")
     orders = [borrow] if borrow == "never" else [borrow] + [b for b in ("last", "first") if b != borrow]
     key = lambda res: (allocation_cost(res[2]), res[2].tracks_used)
     best = None
@@ -1101,7 +1203,7 @@ def _plan_split(path, samples, programs, drums, cfg, song_cfg, cc7, key):
             tried[m][2].melodic_cap = m
         return tried[m]
 
-    budget = song_cfg.get("oscillators", cfg.get("oscillators", 31))
+    budget = _option(song_cfg, cfg, "oscillators", 31)
     m0 = first[2].track_kinds.count("melodic")
     best = min((at(m0),) + tuple(at(m) for m in (m0 - 1, m0 + 1) if 0 <= m <= budget // 2), key=key)
     step = 1 if best[2].melodic_cap > m0 else -1 if best[2].melodic_cap < m0 else 0

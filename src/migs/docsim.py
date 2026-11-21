@@ -22,16 +22,15 @@ Measurements: docs/ninjatrackerplus.md "Sampled pitch and rate".
 from __future__ import annotations
 
 import functools
-import json
-import os
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import resample, resample_poly
 
 from .docram import DOC_RATE
+from .audio import quantise8, resample, resample_poly
 from .munt import SR
+from .scorecache import Cache
 
 N_FFT = 4096                     # at DOC_RATE: 6.4 Hz bins, so harmonics of key 28 (41 Hz) resolve
 BAND_HZ = 12000                  # compared up to here (the DOC's Nyquist is 13.16 kHz)
@@ -63,7 +62,7 @@ def stored(x: np.ndarray, rate: float) -> np.ndarray:
     """A render (from its onset, at SR) as the sample bytes: resampled to `rate`, peak-normalised
     and rounded to 8 bits (values -127..127)."""
     s = resample(x, max(1, int(round(len(x) * rate / SR))))
-    return np.clip(np.round(s / (float(np.max(np.abs(s))) or 1.0) * 127), -127, 127)
+    return quantise8(s)
 
 
 def doc_play(sample: np.ndarray, rate: float, semis: float, seconds: float) -> np.ndarray:
@@ -115,7 +114,7 @@ def drum_error_db(ref: np.ndarray, sample: np.ndarray, rate: float, semis: float
     sample loses to a low rate (the top end, drop-sample images: Kick at 5872 Hz -9.6 dB,
     at 26273 Hz -23.2 dB) and to being cut short both count."""
     n = max(2 * frame, int((seconds + 0.02) * DOC_RATE))
-    q = np.clip(np.round(sample / (float(np.max(np.abs(sample))) or 1.0) * 127), -127, 127)
+    q = quantise8(sample)
     got = doc_play(q, rate, semis, n / DOC_RATE)
     want = to_doc_rate(ref[:int(n / DOC_RATE * SR) + 1])
     win = np.hanning(frame)
@@ -125,10 +124,10 @@ def drum_error_db(ref: np.ndarray, sample: np.ndarray, rate: float, semis: float
         p = np.mean([np.abs(np.fft.rfft(y[i:i + frame] * win, N_FFT)) ** 2 for i in range(0, n - frame + 1, hop)],
                     axis=0) * _WEIGHT
         return p / (p.sum() or 1.0)
-    return db(float(np.sum((np.sqrt(spec(got)) - np.sqrt(spec(want))) ** 2)))
+    return power_db(float(np.sum((np.sqrt(spec(got)) - np.sqrt(spec(want))) ** 2)))
 
 
-def db(power_ratio: float) -> float:
+def power_db(power_ratio: float) -> float:
     return float(10 * np.log10(power_ratio + 1e-12))
 
 
@@ -144,37 +143,18 @@ class NoteError:
     def __init__(self, program: int, render: Callable[[int], np.ndarray], cache: Path | None = None,
                  seconds: float = WINDOW_S[1] + N_FFT / DOC_RATE):
         self.program, self.render, self.seconds = program, render, seconds
-        self.cache_path = cache
-        self._cache: dict[str, float] = {}
-        if cache is not None and cache.exists():
-            data = json.loads(cache.read_text())
-            if data.get("version") == VERSION:
-                self._cache = data["results"]
-        self._dirty = False
+        self._cache = Cache(cache, VERSION)
         self._ref = functools.lru_cache(maxsize=None)(lambda n: mean_spectrum(to_doc_rate(self.render(n))))
         self._sample = functools.lru_cache(maxsize=64)(lambda k, r: stored(self.render(k), r))
 
     def __call__(self, k: int, rate: float, n: int) -> float:
         """Distortion/signal (dB) of key n played from the sample of key k at `rate`."""
         tag = f"{self.program}:{k}:{round(rate)}:{n}"
-        if tag not in self._cache:
+        def compute() -> float:
             y = doc_play(self._sample(k, round(rate)), round(rate), n - k, self.seconds)
-            self._cache[tag] = db(sum(spectrum_error(self._ref(n), mean_spectrum(y), key_hz(n))))
-            self._dirty = True
-        return self._cache[tag]
+            return power_db(sum(spectrum_error(self._ref(n), mean_spectrum(y), key_hz(n))))
+        return self._cache.get(tag, compute)
 
     def save(self) -> None:
         """Merge this program's results into the cache file (atomic replace)."""
-        if self.cache_path is None or not self._dirty:
-            return
-        merged = {}
-        if self.cache_path.exists():
-            data = json.loads(self.cache_path.read_text())
-            if data.get("version") == VERSION:
-                merged = data["results"]
-        merged.update(self._cache)
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.cache_path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"version": VERSION, "results": merged}))
-        tmp.replace(self.cache_path)
-        self._dirty = False
+        self._cache.save()

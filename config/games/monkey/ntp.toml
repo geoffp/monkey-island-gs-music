@@ -6,6 +6,10 @@
 # toward its row (quantize = 1). Smaller rows = more pattern RAM and player CPU.
 
 [defaults]
+doc_volume = "measured"   # MOD volumes remapped for the real DOC's volume curve (config/doc-volume.toml,
+                          # src/migs/docvolume.py): the default since 2026-11-16 (user). The real chip plays
+                          # quiet volumes 10-30 dB below linear, so soft parts all but vanished on a real
+                          # IIgs. Emulators are linear and play the soft parts too loud; "linear" suits them.
 samples = "per-song"    # per-song: each .NTP carries only its own sounds, free DOC RAM -> longer
                         # loops (NTPprepare loads samples per song anyway). shared: one set for
                         # every song, like the MIDI Synth bank. Override: just ntpmod shared
@@ -121,7 +125,6 @@ ntp_attack_bytes = { "Elec Organ" = 1016, "Sax" = 1016, "Acou Bass" = 1016, "Vib
 #   always share).
 [modes.inst-per-song]
 base = "per-song"
-loop_budget = "docsim2"
 pitch_measure = "docsim2"
 exposure_cap_s = 3.0         # zones and drums: each note counted up to the 3 s docsim2 hears
 docsim2_mod_weight = 1.0     # per-band movement; with live 0.2, all 8 listening verdicts hold (by >= 1.6 dB)
@@ -134,6 +137,15 @@ loops_take_zones = true      # a loop may take back zones and priced-merge own s
 zone_value_weight = 0.5      # an extra zone's dB at half a loop's: moved zones unheard (MI163/167), MI160 organ loop wanted
 merges = "priced"            # per song (the bake-off put the line between Fretless 2, fine, and Syn Brass4, harsh)
 merge_max_cost_db = 1.0
+docsim2_vib_weight = 8.0     # docsim2 hears pitch vibrato (depth ratio over a 12-cent dead zone): a flat loop of
+                             # Atlantis 48's whistle scores +14 dB, not -6
+sync_loops = true            # a sound with a periodic vibrato or level swing gets raw loops of whole cycles of
+                             # it, for all its zones together or none (heard 2026-11-16: "they all sound great";
+                             # docs/ninjatrackerplus.md "Loops that follow movement")
+sets_take_zones = true       # a movement set that doesn't fit may take back the cheapest zones of any sound, while
+                             # they are worth less than it and every set already bought stays (trial zones-per-song,
+                             # 2026-11-17, MI165/MI168 trombones: "the movement really improves things", the zones
+                             # not missed)
 [modes.inst-shared]
 base = "shared"
 
@@ -153,8 +165,9 @@ base = "shared"
 # base = "per-song"
 # pitch_plan = false
 
-# Past trials (no-merges 2026-11-12; ds2-loops, ds2-pitch 2026-11-13, the steps to inst-per-song):
-# docs/ninjatrackerplus.md, "Sound merges" and "docsim 2.0 trials".
+# Past trials (no-merges 2026-11-12; ds2-loops, ds2-pitch 2026-11-13, the steps to inst-per-song;
+# zones-per-song 2026-11-17, now sets_take_zones): docs/ninjatrackerplus.md, "Sound merges",
+# "docsim 2.0 trials" and "Loops that follow movement".
 
 # Per-song overrides, e.g.:
 # [songs.160]
@@ -193,3 +206,17 @@ key = 37
 keys = [0, 39]
 ntp_attack_bytes = 1016
 modes = ["per-song"]      # no room in the shared set; keys 36-39 use Pipe Organ Lo there
+
+# Trial (2026-11-16): long one-shots for decaying sounds whose timbre changes as they decay
+# (MI162's Ice Rain: a partial gliding 3.6 -> 2.5 kHz, lost to any loop). The loop planner may
+# buy a one-shot of up to 32 KB in place of a decaying sound's attack + loop, priced by docsim2.
+[modes.shot-per-song]
+base = "inst-per-song"
+long_shots = true
+long_shot_max_bytes = 32768
+long_shot_min_rate = 6000    # a long one-shot may go below min_rate (Ice Rain whole in 16 KB at 6.8 kHz: -3.5 dB,
+                             # at 8.5 kHz cut at 1.9 s: -1.5); lower, it is cut where its block ends
+long_shot_range_db = 50.0    # a long one-shot holds the sound until it stays this far below its loudest; it is
+                             # stored flat and its decay played by row volumes (no 8-bit floor)
+docsim2_fine_weight = 1.0    # decaying sounds: compare 0.15 s blocks through the decay (a slide the 0.6-1.5 s
+                             # segment averages away)

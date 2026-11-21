@@ -26,6 +26,12 @@ INST.SHARED    Every song uses one common set of instrument samples,
                instruments of all the songs, so samples are shorter
                and coarser.
 
+These files' volumes are set for a real IIGS. The real sound chip
+plays quiet volumes far quieter than emulators do, so soft parts
+nearly vanish; the volumes here are raised to bring them back to the
+levels the MT-32 played them at. In an emulator, the soft parts come
+out too loud.
+
 Songs that loop in the game loop here too, from the start, for as
 long as they play; the others play once and stop.
 

@@ -31,19 +31,26 @@ vendor   := "vendor"
 platform := os() + "-" + arch()
 gs2      := if os() == "macos" { vendor / "gssquared/GSSquared.app/Contents/MacOS/GSSquared" } else { vendor / "gssquared/GSSquared-x86_64.AppImage" }
 cp2      := vendor / "cp2/cp2"
+# SenseiPlay's files, taken from its archive (needs $cp2 and $st in the recipe) and added to a disk image
+sensei_files   := "PRODOS sensei.system ntpplayer dgr.radio.dgr"
+sensei_extract := '"$cp2" extract --preserve=naps --overwrite --exdir="$st" "' + vendor + '/ntp/senseiplay800.2mg" ' + sensei_files + ' >/dev/null'
+sensei_globs   := "PRODOS* sensei.system* ntpplayer* dgr.radio.dgr*"
+ntp_convert    := 'php "' + vendor + '/ntp/src/ntpconverter.php"'      # the Ninjaforce MOD -> .NTP converter
+has_openmpt    := 'ffmpeg -hide_banner -demuxers 2>/dev/null | grep libopenmpt >/dev/null'   # ffmpeg can render MODs with libopenmpt
 cp2_zip  := if platform == "linux-x86_64" { "linux-x64_sc" } else if os() == "macos" { "osx-x64_sc" } else { "" }
 smf2wav  := vendor / "munt/bin/mt32emu-smf2wav"
 merlin32 := vendor / "bin/merlin32"
 sf2      := vendor / "soundfonts/GeneralUser-GS.sf2"
 
 # Pinned versions / checksums (sha256)
-mcp_ver       := "v0.1.4"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
+mcp_ver       := "v0.1.5"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
 mcp_asset     := if platform == "linux-x86_64" { "linux-amd64" } else if platform == "linux-aarch64" { "linux-arm64" } else if platform == "macos-x86_64" { "darwin-amd64" } else if platform == "macos-aarch64" { "darwin-arm64" } else { "" }
-mcp_sha       := if mcp_asset == "linux-amd64" { "20867888552a2e854287bd6dd3828f6ddfd76573d667d846f6c72c3b40ca5e27" } else if mcp_asset == "linux-arm64" { "98ce4b2f33b918de8c90c229889c29413eed547c6b4dbd5c8431e6ff1e18ab63" } else if mcp_asset == "darwin-amd64" { "9c43d88b664a19256d1ef6edc85132daf9a1703fab3d563795c1eefdcb2a5a18" } else { "adf40bb1d6439364fdaf11580df9ecc4d462e1f90207d98cd6568fd7b1220bc7" }
-gs2_ver       := "v1.0.0"   # jawaidbazyar2/gssquared
-gs2_sha       := "a4ca6e0a5de1bbc4c93150dd7fd11a7c9a2e68a949101e3b9925136e4449778d"   # AppImage
-gs2_dmg       := "gssquared-1.0.1953-Darwin.dmg"
-gs2_dmg_sha   := "96d476f15291bd92f6b676b4089e642327320f2eaaab975ef30777c43b9fc15b"
+mcp_sha       := if mcp_asset == "linux-amd64" { "816f70a62e48896b93dcc69074cb061c4bb2f1ad01d1e244996517e98f33911b" } else if mcp_asset == "linux-arm64" { "3c9602d5ada0a228b02b2b83d0b7029400a42595a1a25372c97c75759d5f4639" } else if mcp_asset == "darwin-amd64" { "9725e57ff473c3590e14778cbbd629051dda66202b5b246da748fd7ce7e2cae3" } else { "a704a5047190016dc7bd84b09849a27e58f83656e9a5896ea2a0e37b83fa64f4" }
+gs2_ver       := "v1.1.0"   # jawaidbazyar2/gssquared
+gs2_sha       := "edb44f9a7e8b8fb7f83cf3ab1cf04ba5a6eb70988fd1a56ee20b9e648299ca1f"   # AppImage
+gs2_appimage  := "gssquared-1.1.2072-Linux.AppImage"
+gs2_dmg       := "gssquared-1.1.2072-Darwin.dmg"
+gs2_dmg_sha   := "ca9dcdee451ad2c6fdcef2dcd7643e4194e9c370b864c40919f3a2295d87f52f"
 cp2_ver       := "1.2.0"    # fadden/CiderPress2 (no published checksums: pinned here)
 cp2_sha       := if cp2_zip == "linux-x64_sc" { "8c8748a0b484b4a778354146ffe4b6b44527f066b440a2e7bccebf4050948981" } else { "a1b9d98adb7ca020d103a271eea67025e2eb03f7aa132907d5b8d4471ddc93c6" }
 munt_tag      := "munt_2_8_3"
@@ -81,14 +88,14 @@ p8_tree       := 'p8t() { local cp2=$1 img=$2 d f k g fs; for d in $(find "$3" -
 # imports, the game's settings it reads (game.toml: names, MT-32 set-up; ntp.toml; mt32sounds.toml), the MT-32 MIDI
 # and its custom timbres (timbres.toml, v5 games),
 # the PHP period tables, the Munt binary and the lockfile. (Not the disk README or midisynth.toml.)
-ntp_inputs    := "py:src/migs/ntpmod.py " + gconf + "/game.toml " + gconf + "/ntp.toml opt:" + gconf + "/mt32sounds.toml opt:" + gconf + "/song_names.toml " + out + "/extracted/midi/mt32 opt:" + out + "/extracted/timbres.toml " + vendor + "/ntp/src " + smf2wav + " pyproject.toml uv.lock"
+ntp_inputs    := "py:src/migs/ntpmod.py config/doc-volume.toml " + gconf + "/game.toml " + gconf + "/ntp.toml opt:" + gconf + "/mt32sounds.toml opt:" + gconf + "/song_names.toml " + out + "/extracted/midi/mt32 opt:" + out + "/extracted/timbres.toml " + vendor + "/ntp/src " + smf2wav + " pyproject.toml uv.lock"
 # Build ProDOS image $1 (volume $2) from staging dir $3 at the smallest power-of-two size that
 # holds it (1, 2, ... 32 MB, the ProDOS limit): `eval $4` (run in $3) fills it; an attempt counts
 # when every staged entry is on the image (bash ignores errexit inside conditions, so the count
 # decides; a NAPS resource fork, NAME#tttaaaar, is part of its file's entry). p8_tree's GAP placeholders are made anew each time. Odd sizes would work too
 # (CFFA3000, Floppy Emu SmartPort mode and emulators size block devices from the file), but a
 # power of two leaves room to copy a file on by hand.
-fit_image     := 'fiti() { local img=$1 vol=$2 st=$3 fill=$4 size want got; for size in 1 2 4 8 16 32; do rm -f "$img"; find "$st" -name "GAP.*" -delete; "$cp2" create-disk-image "$img" ${size}m prodos >/dev/null; "$cp2" rename "$img" : "$vol" >/dev/null; (cd "$st" && eval "$fill") >/dev/null 2>&1 || true; want=$(find "$st" -mindepth 1 ! -regex ".*#[0-9a-fA-F]\{6\}r" | wc -l); got=$("$cp2" list "$img" 2>/dev/null | grep -c . || true); if [ "$got" -ge "$want" ]; then echo "$(basename "$img"): $size MB"; return 0; fi; done; echo "$(basename "$img"): $want entries do not fit in 32 MB"; return 1; }; fiti'
+fit_image     := 'fiti() { local img=$1 vol=$2 st=$3 fill=$4 size want got bytes; bytes=$(find "$st" -type f ! -name "GAP.*" -exec cat {} + | wc -c); for size in 1 2 4 8 16 32; do [ $((size * 1048576)) -ge "$bytes" ] || continue; rm -f "$img"; find "$st" -name "GAP.*" -delete; "$cp2" create-disk-image "$img" ${size}m prodos >/dev/null; "$cp2" rename "$img" : "$vol" >/dev/null; (cd "$st" && eval "$fill") >/dev/null 2>&1 || true; want=$(find "$st" -mindepth 1 ! -regex ".*#[0-9a-fA-F]\{6\}r" | wc -l); got=$("$cp2" list "$img" 2>/dev/null | grep -c . || true); if [ "$got" -ge "$want" ]; then echo "$(basename "$img"): $size MB"; return 0; fi; done; echo "$(basename "$img"): $bytes bytes${want:+ ($want entries)} do not fit in 32 MB"; return 1; }; fiti'
 # Distribution archives of image $1 in build/<game>/dist/: <volume>.zip holds the image itself (for
 # emulators, CFFA3000, Floppy Emu), <volume>.SHK the volume's files with their ProDOS types (to
 # unpack with ShrinkIt on a IIgs). cp2 makes .SDK (ShrinkIt disk) archives only of floppy sizes.
@@ -139,7 +146,7 @@ doctor:
     fi
     echo "host tools OK"
     # optional: song previews and the General MIDI renders
-    ffmpeg -hide_banner -demuxers 2>/dev/null | grep libopenmpt >/dev/null || echo "note: no ffmpeg with libopenmpt: MOD previews (build/<game>/ntp/<mode>/wav/) are skipped"
+    {{has_openmpt}} || echo "note: no ffmpeg with libopenmpt: desktop MOD previews (build/<game>/ntp/<mode>/wav-desktop/) are skipped; the DOC renders (wav/) don't need it"
     command -v fluidsynth >/dev/null || echo "note: no fluidsynth: \`just render\` and \`just gm-wav\` won't run"
     [ -d "{{data}}" ] || echo "note: game data for {{game}} not found at '{{data}}' (see README)"
     [ -d "{{roms}}" ] || echo "note: no MT-32 ROMs at '{{roms}}' (needed only for MT-32 rendering)"
@@ -162,7 +169,7 @@ fetch-gssquared:
     rel={{gh}}/jawaidbazyar2/gssquared/releases/download/{{gs2_ver}}
     case "{{platform}}" in
       linux-x86_64)
-        {{fresh}} get $rel/GSSquared-x86_64.AppImage "{{gs2}}" {{gs2_sha}}; chmod 755 "{{gs2}}";;
+        {{fresh}} get $rel/{{gs2_appimage}} "{{gs2}}" {{gs2_sha}}; chmod 755 "{{gs2}}";;
       macos-*)
         [ -x "{{gs2}}" ] && exit 0
         d="{{vendor}}/gssquared"; {{fresh}} get $rel/{{gs2_dmg}} "$d/{{gs2_dmg}}" {{gs2_dmg_sha}}
@@ -265,11 +272,22 @@ fetch-system6:
       n=${e%%:*}; {{fresh}} get "{{s6_url}}/$n.po" "{{s6}}/$n.po" "${e#*:}"
     done
 
-# Reference PDFs: MIDI Synth ERS and synthLAB manual (Brutal Deluxe scans)
-# (reading only, nothing builds from them: a failed download warns instead of failing setup)
+# Reading only, nothing builds from them: a failed download warns instead of failing setup.
+# DOC references are listed in docs/es5503-sources.txt (index: docs/es5503.md).
+# Fetch reference docs: MIDI Synth ERS, synthLAB manual, DOC (ES5503) references -> vendor/docs/
 fetch-docs:
-    @{{fresh}} get "{{ers_url}}" "{{vendor}}/docs/apda_midisynth_synthlab_ocr.pdf" {{ers_sha}} || echo "warning: skipped the MIDI Synth ERS PDF (download failed); the build doesn't need it"
-    @{{fresh}} get "{{manual_url}}" "{{vendor}}/docs/synthlab_usersmanual.pdf" {{manual_sha}} "{{wb}}/20260514232548id_/{{manual_url}}" || echo "warning: skipped the synthLAB manual PDF (download failed); the build doesn't need it"
+    #!/usr/bin/env bash
+    set -uo pipefail
+    {{fresh}} get "{{ers_url}}" "{{vendor}}/docs/apda_midisynth_synthlab_ocr.pdf" {{ers_sha}} || echo "warning: skipped the MIDI Synth ERS PDF (download failed); the build doesn't need it"
+    {{fresh}} get "{{manual_url}}" "{{vendor}}/docs/synthlab_usersmanual.pdf" {{manual_sha}} "{{wb}}/20260514232548id_/{{manual_url}}" || echo "warning: skipped the synthLAB manual PDF (download failed); the build doesn't need it"
+    d="{{vendor}}/docs/es5503"
+    grep -v '^#' docs/es5503-sources.txt | while read -r p sha url fallbacks; do
+      [ -n "$p" ] || continue
+      {{fresh}} get "$url" "$d/$p" "$sha" $fallbacks </dev/null || echo "warning: skipped DOC reference $p (download failed); the build doesn't need it"
+    done
+    # KEGS: just its DOC and mixer sources and licence out of the release zip
+    z="$d/kegs/kegs.1.38.zip"
+    [ ! -f "$z" ] || [ -f "$d/kegs/src/doc.c" ] || unzip -q -o -j "$z" kegs.1.38/src/doc.c kegs.1.38/src/sound.c kegs.1.38/doc/COPYING.txt -d "$d/kegs/src"
 
 # GSSquared machine configs are generated into build/<game>/disks/<name>.gs2 by `gs2-config` (migs.gs2config),
 # keeping the id/battery RAM GSSquared saves on quit. Battery RAM is patched so the IIgs
@@ -279,13 +297,19 @@ fetch-docs:
 emu_speed := "7.159mhz"
 seed_bram := "config/emu/default-bram.hex"
 
+# Write the GSSquared machine config for a BazFast HD image (the emulator recipes below)
+_config cfg name disk speed:
+    uv run gs2-config {{cfg}} --name "{{name}}" --speed {{speed}} \
+      --card 7=bazfast3 --disk 7:1={{disk}} --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+
+# ... and boot it (normal priority, like every emulator recipe)
+_boot cfg name disk speed: (_config cfg name disk speed)
+    @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
+    "{{gs2}}" "$PWD/{{cfg}}"
+
 # From the NTP disk (`just disk`) on a BazFast card, in GSSquared:
 # Boot the IIgs straight into SenseiPlay with our NinjaTrackerPlus songs
-emu speed=emu_speed: fetch-gssquared disk
-    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-ntp.gs2 --name "{{label}} NinjaTrackerPlus (SenseiPlay)" --speed {{speed}} \
-      --card 7=bazfast3 --disk 7:1={{prefix}}.NTP.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
-    @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
-    "{{gs2}}" "$PWD/{{out}}/disks/{{lowercase(prefix)}}-ntp.gs2"
+emu speed=emu_speed: fetch-gssquared disk (_boot out+"/disks/"+lowercase(prefix)+"-ntp.gs2" label+" NinjaTrackerPlus (SenseiPlay)" prefix+".NTP.PO" speed)
 
 # Builds from the current code into build/<game>/test/<variant>/ and build/<game>/disks/<prefix>.TEST.PO.
 # The MODs are the full build's (ntpmod --only reads every song); no README, archives, previews
@@ -303,28 +327,66 @@ testdisk songs modes=ntp_modes: extract fetch-ntp fetch-munt fetch-cp2
       mv "$t.$m.log" "$t/$m/build.log"; grep "^FAILED" "$t/$m/build.log" || true
       for f in "$t/$m"/*.mod; do
         [ -f "$f" ] || continue
-        php "{{vendor}}/ntp/src/ntpconverter.php" "$f" STREAM_FORBIDDEN > "${f%.mod}.log" || { echo "$f:"; cat "${f%.mod}.log"; exit 1; }
+        {{ntp_convert}} "$f" STREAM_FORBIDDEN > "${f%.mod}.log" || { echo "$f:"; cat "${f%.mod}.log"; exit 1; }
       done
       echo "$m: $(ls "$t/$m"/*.ntp 2>/dev/null | wc -l | tr -d ' ') songs (log: $t/$m/build.log)"
     done
     st="$PWD/$t/stage"; img="$PWD/{{out}}/disks/{{prefix}}.TEST.PO"; mkdir -p "$st" "{{out}}/disks"
-    "$cp2" extract --preserve=naps --overwrite --exdir="$st" "{{vendor}}/ntp/senseiplay800.2mg" \
-      PRODOS sensei.system ntpplayer dgr.radio.dgr >/dev/null
+    {{sensei_extract}}
     for m in {{modes}}; do
       d="$st/songs/$(echo $m | tr a-z- A-Z.)"; mkdir -p "$d"
       for f in "$t/$m"/*.ntp; do [ -f "$f" ] && cp "$f" "$d/$(basename "$f" .ntp | tr a-z A-Z).NTP#d50008"; done
     done
-    {{fit_image}} "$img" {{prefix}}.TEST "$st" '{{p8_tree}} "$cp2" "$img" songs; "$cp2" add "$img" PRODOS* sensei.system* ntpplayer* dgr.radio.dgr*'
+    {{fit_image}} "$img" {{prefix}}.TEST "$st" '{{p8_tree}} "$cp2" "$img" songs; "$cp2" add "$img" {{sensei_globs}}'
     rm -rf "$st"
     echo "test disk: {{out}}/disks/{{prefix}}.TEST.PO (just emu-test)"
 
+# DOC volume sweep (docs/es5503.md): a test song that steps a tone through every NTP volume, with a
+# pilot tone as reference, on a SenseiPlay disk build/docsweep/DOCSWEEP.PO. Play it on a IIgs, record
+# the line out, then: uv run doc-sweep-analyse REC.wav build/docsweep/DOCSWEEP.json --csv curve.csv
+# A recording kept for the build goes in measurements/docsweep/ (see its README), with the step list.
+# Not game-specific: no game data goes into it.
+docsweep: fetch-ntp fetch-cp2
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{lowprio}}
+    command -v php >/dev/null || { echo "php not found (see just doctor)"; exit 1; }
+    d=build/docsweep; cp2="$PWD/{{cp2}}"; mkdir -p "$d"
+    uv run doc-sweep "$d/DOCSWEEP.mod"
+    {{ntp_convert}} "$d/DOCSWEEP.mod" STREAM_FORBIDDEN > "$d/DOCSWEEP.log" || { cat "$d/DOCSWEEP.log"; exit 1; }
+    if {{has_openmpt}}; then
+      ffmpeg -hide_banner -loglevel error -y -f libopenmpt -i "$d/DOCSWEEP.mod" -ac 2 -ar 44100 "$d/desktop.wav"
+    fi
+    st="$PWD/$d/stage"; img="$PWD/$d/DOCSWEEP.PO"; rm -rf "$st"; mkdir -p "$st/songs"
+    {{sensei_extract}}
+    cp "$d/DOCSWEEP.ntp" "$st/songs/DOCSWEEP.NTP#d50008"
+    # a fixed 4 MB: Floppy Emu doesn't take the 1 MB image fit_image would make (user, 2026-11-15)
+    rm -f "$img"; "$cp2" create-disk-image "$img" 4m prodos >/dev/null; "$cp2" rename "$img" : DOCSWEEP >/dev/null
+    (cd "$st" && {{p8_tree}} "$cp2" "$img" songs && "$cp2" add "$img" {{sensei_globs}} >/dev/null)
+    rm -rf "$st"
+    echo "sweep disk: $d/DOCSWEEP.PO (just emu-docsweep)"
+
+# The real DOC's volume curve from the recording in measurements/docsweep/: rewrites
+# config/doc-volume.toml (the NTP option doc_volume = "measured" reads it), plus the measurements
+# (build/docsweep/curve.csv) and a shareable HTML report (build/docsweep/doc-volume-curve.html).
+# Run it by hand after a new measurement; the build doesn't.
+doc-curve:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    m=measurements/docsweep/2026-11-15-iigs-audio-animator; d=build/docsweep; mkdir -p $d
+    uv run doc-sweep-analyse $m.flac $m.steps.json --csv $d/curve.csv --curve config/doc-volume.toml > $d/curve.txt
+    uv run doc-sweep-report $d/curve.csv $d/doc-volume-curve.html > /dev/null
+    git diff --stat -- config/doc-volume.toml || true
+    echo "config/doc-volume.toml, $d/curve.csv, $d/doc-volume-curve.html"
+
+# Boot the DOC volume sweep disk in GSSquared
+emu-docsweep speed=emu_speed: fetch-gssquared docsweep (_boot "build/docsweep/docsweep.gs2" "DOC volume sweep (SenseiPlay)" "DOCSWEEP.PO" speed)
+
 # Boot the test disk (`just testdisk`) like `just emu`
-emu-test speed=emu_speed: fetch-gssquared
+emu-test speed=emu_speed: fetch-gssquared _need-testdisk (_boot out+"/disks/"+lowercase(prefix)+"-test.gs2" label+" NTP test disk (SenseiPlay)" prefix+".TEST.PO" speed)
+
+_need-testdisk:
     @[ -f "{{out}}/disks/{{prefix}}.TEST.PO" ] || { echo "no test disk: just testdisk \"<song ids>\""; exit 1; }
-    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-test.gs2 --name "{{label}} NTP test disk (SenseiPlay)" --speed {{speed}} \
-      --card 7=bazfast3 --disk 7:1={{prefix}}.TEST.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
-    @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
-    "{{gs2}}" "$PWD/{{out}}/disks/{{lowercase(prefix)}}-test.gs2"
 
 # Per-song MIDI Synth banks and sequences for each `per_song` profile in the game's midisynth.toml
 # (src/migs/msbank.py) -> build/<game>/seq/<profile>/
@@ -390,11 +452,7 @@ emu-ms speed=emu_speed: fetch-gssquared msdisk
     "{{gs2}}" "$PWD/{{out}}/disks/{{lowercase(prefix)}}-ms.gs2"
 
 # Experimental aside: boot System 6 + synthLAB with the MIDI Synth sequences (`just synthlab-disk`)
-emu-synthlab speed=emu_speed: fetch-gssquared synthlab-disk
-    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-synthlab.gs2 --name "{{label}} synthLAB (experimental, BazFast HD)" --speed {{speed}} \
-      --card 7=bazfast3 --disk 7:1={{prefix}}.SYNTHLAB.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
-    @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
-    "{{gs2}}" "$PWD/{{out}}/disks/{{lowercase(prefix)}}-synthlab.gs2"
+emu-synthlab speed=emu_speed: fetch-gssquared synthlab-disk (_boot out+"/disks/"+lowercase(prefix)+"-synthlab.gs2" label+" synthLAB (experimental, BazFast HD)" prefix+".SYNTHLAB.PO" speed)
 
 # ProDOS 8 image for BazFast, sized to the smallest power of two that holds it (4 MB in 2026-11):
 # SenseiPlay (its PRODOS + player) and our .NTP songs in /songs,
@@ -415,8 +473,7 @@ _disk:
     {{lowprio}}
     cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.NTP.PO"; st="$PWD/{{out}}/disks/ntpstage"
     rm -rf "$st" "$img" && mkdir -p "$st"
-    "$cp2" extract --preserve=naps --overwrite --exdir="$st" "{{vendor}}/ntp/senseiplay800.2mg" \
-      PRODOS sensei.system ntpplayer dgr.radio.dgr >/dev/null
+    {{sensei_extract}}
     {{ntp_folders}} "$st/songs"
     # what the variant folders are: the game's template, filled in from the staged songs
     # (count, file names, placeholders); ProDOS TXT, CR line ends
@@ -424,7 +481,7 @@ _disk:
     ! LC_ALL=C grep -n '[^ -~]' "$st/README.lf" || { echo "{{gconf}}/disk/README.TXT: only printable 7-bit ASCII (no tabs, no accents or curly quotes)"; exit 1; }
     tr '\n' '\r' < "$st/README.lf" > "$st/README.TXT#040000"; rm "$st/README.lf"
     # songs first on the disk, so it's the first entry in SenseiPlay
-    {{fit_image}} "$img" {{prefix}}.NTP "$st" '{{p8_tree}} "$cp2" "$img" songs; "$cp2" add "$img" README.TXT* PRODOS* sensei.system* ntpplayer* dgr.radio.dgr*'
+    {{fit_image}} "$img" {{prefix}}.NTP "$st" '{{p8_tree}} "$cp2" "$img" songs; "$cp2" add "$img" README.TXT* {{sensei_globs}}'
     # the README names the placeholders p8_tree made (diskreadme.gap_names follows its rule)
     want=$(echo "$r" | sed -n 's/^placeholders: //p'); got=$("$cp2" list "$img" | sed -n 's/.*:\(GAP\.[0-9]*\)$/\1/p' | sort -u -t. -k2n | tr '\n' ' ' | sed 's/ $//')
     [ "${got:-none}" = "$want" ] || { echo "README names placeholders '$want', the image has '${got:-none}'"; exit 1; }
@@ -434,7 +491,8 @@ _disk:
 
 # Render an MT-32 MIDI file to WAV with Munt (needs ROMs)
 mt32-wav mid wav: fetch-munt
-    {{nice}} "{{smf2wav}}" -m "{{roms}}" -f -o "{{wav}}" "{{mid}}"
+    {{nice}} "{{smf2wav}}" -m "{{roms}}" -f -r 1 --output-sample-format=1 -o "{{wav}}.float" "{{mid}}"
+    {{nice}} uv run python -m migs.wavlimit "{{wav}}.float" "{{wav}}"; rm "{{wav}}.float"
 
 # Render a General MIDI file to WAV with FluidSynth
 gm-wav mid wav: fetch-soundfont
@@ -458,11 +516,25 @@ render: extract fetch-munt fetch-soundfont
     m={{out}}/extracted
     mkdir -p $m/wav/mt32 $m/wav/gm
     rm -f $m/wav/mt32/*.wav $m/wav/gm/*.wav      # names in song_names.toml rename the files
-    for f in $m/midi/mt32/*.mid; do
-      n=$(basename "$f" .mid)
-      "{{smf2wav}}" --quiet -m "{{roms}}" -f -o "$m/wav/mt32/$n.wav" "$f"
-      fluidsynth -ni -q -F "$m/wav/gm/$n.wav" "{{sf2}}" "$m/midi/gm/$n.mid" >/dev/null
-    done
+    # one song at a time is ~60 s of mostly waiting for single-threaded tools, so songs go through
+    # xargs on all cores; each holds a build slot (slotpool.py), like the other heavy steps. The
+    # per-song steps are a bash function exported to the nested bash (exporting functions works in
+    # bash 3.2), with its inputs as exported variables; a failed song makes xargs (and this recipe) fail
+    export m="$m" smf2wav="{{smf2wav}}" roms="{{roms}}" sf2="{{sf2}}"
+    render_one() {
+      local f=$1 n; n=$(basename "$f" .mid)
+      # the steps are chained with && (not left to set -e, which bash ignores in a function that is
+      # the left side of ||): any failure fails the song
+      # float output (no clipping inside Munt), then only the too-loud songs are turned down
+      "$smf2wav" --quiet -m "$roms" -f -r 1 --output-sample-format=1 -o "$m/wav/mt32/$n.float.wav" "$f" &&
+        uv run python -m migs.wavlimit "$m/wav/mt32/$n.float.wav" "$m/wav/mt32/$n.wav" &&
+        rm "$m/wav/mt32/$n.float.wav" &&
+        fluidsynth -ni -q -F "$m/wav/gm/$n.wav" "$sf2" "$m/midi/gm/$n.mid" >/dev/null
+    }
+    export -f render_one
+    # (a failing song is named here: the output of the parallel steps is interleaved)
+    find "$m/midi/mt32" -name '*.mid' -print0 | xargs -0 -P {{num_cpus()}} -I{} \
+      python3 -I src/migs/slotpool.py run -- bash -c 'render_one "$1" || { echo "render failed: $1" >&2; exit 1; }' _ {}
     ls $m/wav/*/ | head -50
 
 # Stock synthLAB banks/waves/sample sequences, extracted from System 6.0.4's synthLAB disk
@@ -521,13 +593,18 @@ _ntpmod-one mode:
     {{lowprio}}
     d="{{out}}/ntp/{{mode}}"; rm -rf "$d" && mkdir -p "$d/wav"
     uv run ntpmod --game {{game}} {{out}}/extracted/midi/mt32/*.mid -o "$d" --samples "{{mode}}"
+    # previews as the IIgs's DOC plays them (migs.docrender: no interpolation, the measured volume curve)
+    # (each step runs holding one build slot, so the previews of one variant don't pile on top of
+    # the songs another is still building: src/migs/slotpool.py, stdlib only; xargs just keeps the queue)
+    ls $d/*.mod | xargs -P {{num_cpus()}} -n 4 python3 -I src/migs/slotpool.py run -- uv run docrender -o "$d/wav"
+    echo "previews: $d/wav/ (as the DOC plays them)"
+    # and as a desktop player smooths them (libopenmpt: interpolated, linear volume), if ffmpeg has it
     # (not grep -q: it exits at the first match, ffmpeg dies of SIGPIPE, and pipefail fails the test)
-    if ffmpeg -hide_banner -demuxers 2>/dev/null | grep libopenmpt >/dev/null; then
-      ls $d/*.mod | xargs -P {{num_cpus()}} -I{} sh -c \
-        'ffmpeg -hide_banner -loglevel error -y -f libopenmpt -i "$1" -ac 2 -ar 44100 "$2/wav/$(basename "$1" .mod).wav"' _ {} "$d"
-      echo "previews: $d/wav/"
-    else
-      echo "previews: skipped (no ffmpeg with libopenmpt)"
+    if {{has_openmpt}}; then
+      mkdir -p "$d/wav-desktop"
+      ls $d/*.mod | xargs -P {{num_cpus()}} -I{} python3 -I src/migs/slotpool.py run -- sh -c \
+        'ffmpeg -hide_banner -loglevel error -y -f libopenmpt -i "$1" -ac 2 -ar 44100 "$2/wav-desktop/$(basename "$1" .mod).wav"' _ {} "$d"
+      echo "desktop previews: $d/wav-desktop/"
     fi
 
 # Rebuild the MODs even if their inputs are unchanged (so does `just clean`)
@@ -565,9 +642,7 @@ midisynth-tunetest:
     uv run midisynth-tunetest -o {{out}}/seq/tune
 
 # Boot the NTP disk and sample the DOC oscillators to build/<game>/disks/docscope.jsonl while you play something
-docscope seconds="240": fetch-gssquared fetch-mcp disk
-    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-ntp.gs2 --name "{{label}} NinjaTrackerPlus (SenseiPlay)" --speed {{emu_speed}} \
-      --card 7=bazfast3 --disk 7:1={{prefix}}.NTP.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+docscope seconds="240": fetch-gssquared fetch-mcp disk (_config out+"/disks/"+lowercase(prefix)+"-ntp.gs2" label+" NinjaTrackerPlus (SenseiPlay)" prefix+".NTP.PO" emu_speed)
     uv run gs2-docscope --config {{out}}/disks/{{lowercase(prefix)}}-ntp.gs2 --seconds {{seconds}} --log {{out}}/disks/docscope.jsonl
 
 # Drum-kit audition sequences (build/<game>/seq/stock/AUDITnn.SEQ + .txt key tables) for the default bank's kits

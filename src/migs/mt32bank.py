@@ -24,9 +24,10 @@ from scipy.signal import resample
 
 from . import games, sounds
 from . import midisynth_tuning as dt
-from .audio import one_cycle, onset, pitch_offset, refine_period, rising_zero, rms_envelope
+from .audio import one_cycle, onset, pitch_offset, refine_period, rising_zero, rms, rms_envelope
+from .docsim import key_hz
 from .docram import SILENCE, Wave, allocate, ram_image, to_doc
-from .midisynth import INSTRUMENT_SIZE, INSTRUMENTS, WAVELISTS, Bank, Instrument, WaveBank, envelope, wavelist
+from .midisynth import INSTRUMENT_SIZE, INSTRUMENTS, WAVELISTS, Bank, Instrument, WaveBank, WaveRec, envelope, wavelist
 from .munt import SR, render
 from .ntpsong import read_notes
 
@@ -50,7 +51,7 @@ GEN2_OFF = envelope(attack=(0, 31), decay1=(0, 31), decay2=(0, 31), sustain=0, d
 Renderer = Callable[..., np.ndarray]           # munt.render with the paths bound
 
 
-def fit_envelope(env: np.ndarray, start: int, off: int, release_slow: bool = False) -> bytes:
+def fit_envelope(env: np.ndarray, start: int, off: int) -> bytes:
     """MIDI Synth envelope approximating a loudness contour (levels linear 0-127): attack to
     the peak, two decays (150 ms and 600 ms after it), sustain at the level 100 ms before
     note-off, and a release fitted to the fall after note-off."""
@@ -81,7 +82,7 @@ def fit_envelope(env: np.ndarray, start: int, off: int, release_slow: bool = Fal
         sustain=ls,
         decay3_rate=dt.segment_rate(l2, ls, t(d2, sus_at)),
         # cap the release at ~1 s so stopping playback (All Notes Off -> Release 1) is prompt
-        release1=(0, max(MIN_RELEASE_RATE, dt.segment_rate(level_off, 0, rel * (2 if release_slow else 1)))),
+        release1=(0, max(MIN_RELEASE_RATE, dt.segment_rate(level_off, 0, rel))),
         release2=(0, 31), release3_rate=31, velocity_gain=4)
 
 
@@ -114,7 +115,7 @@ def sample_melodic(m: dict, render_note: Renderer, hold: float, f0: float | None
     """`f0`: the pitch to look for the loop period at (default the key's); a part of a timbre
     may sound elsewhere (an MT-32 partial's coarse and fine pitch, msbank.py)."""
     x = render_note(program=m["program"], key=m["key"], hold=hold)
-    f0 = f0 or 440 * 2 ** ((m["key"] - 69) / 12)
+    f0 = f0 or key_hz(m["key"])
     a = onset(x)
     off = a + int(hold * SR)                # smf2wav drops leading silence: the note starts at a
     env = rms_envelope(x)
@@ -127,8 +128,8 @@ def sample_melodic(m: dict, render_note: Renderer, hold: float, f0: float | None
     attack = resample(flat, nbytes)
     # the loop is level-matched to the attack's last quarter, so the handover is level
     cycle = one_cycle(x, loop_at, period, out=LOOP_BYTES)
-    cycle_rms = float(np.sqrt(np.mean(cycle ** 2))) or 1.0
-    attack_rms = float(np.sqrt(np.mean(attack[-nbytes // 4:] ** 2))) or 1.0
+    cycle_rms = rms(cycle) or 1.0
+    attack_rms = rms(attack[-nbytes // 4:]) or 1.0
     peak = max(np.max(np.abs(attack)), np.max(np.abs(cycle)) * attack_rms / cycle_rms)
     return Melodic(
         m, Wave(f"{m['name']} A", to_doc(attack, peak)),
@@ -171,8 +172,8 @@ def melodic_instrument(s: Melodic, pages: dict[str, int], volume: int, silence: 
     m = s.spec
     ta = dt.encode(dt.tuning_for(s.rate, m["key"], s.attack.size_code))
     tl = dt.encode(dt.single_cycle_tuning(s.loop_cycles))
-    wl = wavelist(127, OSC_SWAP, (pages[s.attack.name], s.attack.size_code, volume, *ta),
-                  (pages[s.loop.name], 0, volume, *tl))
+    wl = wavelist(127, OSC_SWAP, WaveRec(pages[s.attack.name], s.attack.size_code, volume, *ta),
+                  WaveRec(pages[s.loop.name], 0, volume, *tl))
     return Instrument.build(m["name"], (s.env, [wl]), (GEN2_OFF, [wavelist(127, OSC_FREE, silence, silence)]))
 
 
@@ -209,7 +210,7 @@ def kit_instrument(slot: int, zones: list[Drum], pages: dict[str, int], volume: 
         top = 127 if j == len(ordered) - 1 else home + max(0, max(z.offsets.values()))
         cursor = top + 1
         t = dt.encode(dt.tuning_for(z.rate, home, z.wave.size_code))
-        wls.append(wavelist(top, OSC_ONESHOT, (pages[z.wave.name], z.wave.size_code, volume(z), *t), silence))
+        wls.append(wavelist(top, OSC_ONESHOT, WaveRec(pages[z.wave.name], z.wave.size_code, volume(z), *t), silence))
         for c, off in z.offsets.items():
             drums[c] = [slot, home + off]
     # One-shot drums: decay to zero over the kit's longest sample, so each hit frees its
@@ -241,7 +242,7 @@ def build(spec: dict, smf2wav: Path, roms: Path, cache: Path, log=print):
     melodic: dict[int, Melodic] = {}
     for m in spec["melodic"]:
         s = melodic[m["slot"]] = sample_melodic(m, render_note, hold)
-        nbytes, f0 = len(s.attack.data), 440 * 2 ** ((m["key"] - 69) / 12)
+        nbytes, f0 = len(s.attack.data), key_hz(m["key"])
         log(f"  {m['name']:<12} prog {m['program']:3d} key {m['key']}: attack {nbytes} B @ {s.rate:7.0f} Hz "
             f"({nbytes / s.rate * 1000:.0f} ms), loop period {s.period:.2f} smp "
             f"(MT-32 {SR / s.period:.2f} Hz vs {f0:.2f})")
@@ -265,7 +266,7 @@ def build(spec: dict, smf2wav: Path, roms: Path, cache: Path, log=print):
     log(f"  DOC RAM: {used} pages used of {256 - FIRST_PAGE - reserve} "
         f"(+{reserve} reserved for effects, {FIRST_PAGE} metronome)")
     loudest = max([s.loudness for s in melodic.values()] + [z.loudness for z in drum_list])
-    silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
+    silence = WaveRec(pages[silence_wave.name], 0, 0, 4, 0, 0)
 
     insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
     programs: dict[int, int] = {}

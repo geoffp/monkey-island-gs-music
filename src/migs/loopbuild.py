@@ -19,9 +19,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import resample
 
-from .audio import interp_at, onset, refine_period, smooth
+from .audio import interp_at, ncc, onset, quantise8, refine_period, resample, rms, smooth
+from .docsim import key_hz
 from .docram import DOC_RATE
 from .munt import SR
 
@@ -82,7 +82,6 @@ def modulation_period(y: np.ndarray, dt: float, lo: float = 0.06, hi: float = 1.
 @dataclass
 class Settle:
     attack_s: float         # the attack is over (see `settle`)
-    peak_s: float           # loudest moment of the beat-averaged level
     mod_s: float | None     # wobble (beat/chorus/tremolo) period of the level, s
     depth_db: float         # 5-95 % range of the level in the sustain (wobble depth)
     steady: bool            # the beat-averaged level holds (slope above `decay` dB/s after `sus_from`)
@@ -149,7 +148,7 @@ def settle(tr: Tracks, band: float = 1.5, decay: float = -2.0, dead_db: float = 
             if float(np.sum(w[keep] * res) / np.sum(w[keep])) < 1.0:
                 attack = float(tr.t[i])
                 break
-    return Settle(attack, float(tr.t[ip]), mod, depth, steady, slope, dead, Ls, w)
+    return Settle(attack, mod, depth, steady, slope, dead, Ls, w)
 
 
 def cycle_at_rate(cyc_fine: np.ndarray, k: int, out: int) -> np.ndarray:
@@ -236,6 +235,13 @@ def rising_crossings(loop: np.ndarray, below: float, over: int = 8) -> list[tupl
     return [(p % n, d) for p, d in out if d > 0]
 
 
+def rising_zeros(loop: np.ndarray) -> np.ndarray:
+    """Indices where the periodic loop rises through zero (the sample before is below it, this one is
+    not); if it never does, the sample nearest zero."""
+    idx = np.nonzero((np.roll(loop, 1) < 0) & (loop >= 0))[0]
+    return idx if len(idx) else np.array([int(np.argmin(np.abs(loop)))])
+
+
 def rotate_to(loop: np.ndarray, p: float) -> np.ndarray:
     """The periodic loop rotated so position p (a zero crossing) lands on index 0, set to 0."""
     n = len(loop)
@@ -277,8 +283,7 @@ def join_aligned(x: np.ndarray, a: int, period: float, rate: float, k: int, atta
     if cross:
         loop = rotate_to(loop, min(cross, key=lambda c: c[1])[0])
     else:
-        idx = np.nonzero((np.roll(loop, 1) < 0) & (loop >= 0))[0]
-        loop = zero_start_exact(loop, int(idx[0]) if len(idx) else int(np.argmin(np.abs(loop))))
+        loop = zero_start_exact(loop, int(rising_zeros(loop)[0]))
     ext = loop[np.arange(-n, 0) % L]                        # the loop's continuation before index 0
     tpos = np.arange(-n, 0) * (SR / rate)                   # those points, in source samples
 
@@ -286,7 +291,7 @@ def join_aligned(x: np.ndarray, a: int, period: float, rate: float, k: int, atta
         """Correlation of the attack's tail, starting the attack at source sample s0, with
         the loop's continuation."""
         t = interp_at(x, s0 + src_len + tpos)
-        return float(np.dot(t, ext) / ((np.linalg.norm(t) * np.linalg.norm(ext)) or 1.0))
+        return ncc(t, ext)
     # first best wins, scanning from `a` back one period
     best_s0 = float(max(a - np.arange(steps + 1) * (period / steps), key=match))
     margin = int(4 * period)                                # so the resampler doesn't ring at the end
@@ -295,7 +300,7 @@ def join_aligned(x: np.ndarray, a: int, period: float, rate: float, k: int, atta
     if len(attack) < attack_bytes:
         attack = np.pad(attack, (0, attack_bytes - len(attack)))
     tail = attack[-n:]
-    e_tail, e_lp = float(np.sqrt(np.mean(tail ** 2))), float(np.sqrt(np.mean(ext ** 2)))
+    e_tail, e_lp = rms(tail), rms(ext)
     if e_tail > 0 and e_lp > 0:
         loop = loop * (e_tail / e_lp)
         ext = ext * (e_tail / e_lp)
@@ -326,7 +331,7 @@ def analyse(m: dict, render: Callable[[int, int, float], np.ndarray], hold: floa
     (within what the build's `build_hold` recording holds)."""
     x = render(m["program"], m["key"], hold)
     a = onset(x)
-    f0 = 440 * 2 ** ((m["key"] - 69) / 12)
+    f0 = key_hz(m["key"])
     period = refine_period(x, a + int(0.25 * SR), f0)
     tr = harmonic_tracks(x, a, period, end=a + int(hold * SR))
     st = settle(tr)
@@ -372,7 +377,7 @@ def play(attack: np.ndarray, loop: np.ndarray, rate: float, seconds: float, semi
 def to_bytes(attack: np.ndarray, loop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """8-bit as the MOD stores it (ModSample.mod_bytes): one scale for attack and loop."""
     d = np.concatenate([attack, loop])
-    q = np.clip(np.round(d / (float(np.max(np.abs(d))) or 1.0) * 127), -128, 127)
+    q = quantise8(d)
     return q[:len(attack)], q[len(attack):]
 
 

@@ -17,14 +17,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
+import ctypes.util
+import gc
 import functools
 import hashlib
 import io
 import math
+import multiprocessing
 import os
 import sys
 import tomllib
+import time
 import traceback
+from typing import NamedTuple
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -32,15 +38,15 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, docram, docsim2, games, pitchplan, sounds
+from . import audio, docram, docsim2, docvolume, games, pitchplan, slotpool, sounds
 from .docsim import NoteError, key_hz
 from .imuse import read_timbres
 from .modfile import mod_file
 from .mt32 import GM_DRUM_NAMES, rhythm_keys
 from .munt import SR, Munt
-from .ntpsamples import (MAX_SAMPLES, ModSample, best_tuning, build_samples, cached_render, cc7_curve, forget_renders, floor_time,
-                         drum_steps, is_steady, loop_problems, loop_summary, ntp_block, ntp_doc_pages, period_tables,
-                         build_drum, build_melodic, plan_loops, plan_loops_valued)
+from .ntpsamples import (MAX_SAMPLES, PAL, ModSample, best_tuning, build_samples, cached_render, cc7_curve, forget_renders, floor_time,
+                         DrumStep, drum_steps, is_steady, loop_problems, loop_summary, ntp_block, ntp_doc_pages, period_tables, rate_summary,
+                         build_drum, build_melodic, plan_loops_valued, SHOT, size_label)
 from .ntpsong import RHYTHM, Note, convert_song, ntp_oscillators, plan_tracks, program_of, read_notes, sample_for
 
 SAMPLE_SETS = ("per-song", "shared")
@@ -99,14 +105,12 @@ def _priced_merges(spec: dict, opts: dict, songs: list[tuple[list[Note], dict]],
     limit = cfg.get("merge_max_cost_db", 1.0)
     hold = spec.get("hold_seconds", 2.0)
     held: dict[int, dict[int, float]] = {}
-    hits: dict[int, float] = {}
+    hits = _rhythm_hits(songs)
     for notes, chan_prog in songs:
         for n in notes:
-            if n.channel == RHYTHM:
-                hits[n.key] = hits.get(n.key, 0.0) + 1
-            else:
+            if n.channel != RHYTHM:
                 w = held.setdefault(program_of(n, chan_prog), {})
-                w[n.key] = w.get(n.key, 0.0) + (n.off - n.t)
+                _add_held(w, n)
     scorer = docsim2_scorer(munt, cfg)
     cfg1 = {**cfg, "one_shots": False}
     max_loop = cfg.get("max_loop_bytes", 16384)
@@ -134,14 +138,9 @@ def _priced_merges(spec: dict, opts: dict, songs: list[tuple[list[Note], dict]],
         s_o = best_loop(own, (min(lo, own["key"]), max(hi, own["key"])))
         keys = docsim2.pick_keys(w)
         a, b = scorer.sample_db(s_e, p, keys), scorer.sample_db(s_o, p, keys)
-        keep = a - b <= limit or own["name"] in force
-        log(f"  merge {own['name']:<16} -> {name:<14} {a:+5.1f} vs own {b:+5.1f} dB: "
-            f"{a - b:+4.1f} ({_merge_word(a - b <= limit, own['name'] in force)})")
-        if not keep and grants is not None:
-            grants.append((own["name"], a - b, "melodic"))
+        keep = _judge_merge(own["name"], name, a, b, limit, force, grants, "melodic", log)
         if keep:
-            e["covers"] = [*e["covers"], p]
-            gone.add(id(own))
+            _absorb(e, own, p, gone)
     # Drums. A key whose Munt render is identical to one already sampled shares that sample (the
     # MT-32's toms come in identical pairs: 41/43, 45/47, 48/50). A key that is the same sound at
     # another pitch merges whatever it costs: the user heard the toms as one sound at three
@@ -159,36 +158,28 @@ def _priced_merges(spec: dict, opts: dict, songs: list[tuple[list[Note], dict]],
             continue
         if digest(c) == digest(d["key"]):
             log(f"  merge {own['name']:<16} -> {name:<14} identical render (merged)")
-            d["covers"] = [*d["covers"], c]
-            gone.add(id(own))
+            _absorb(d, own, c, gone)
             continue
         twin = kept.get(digest(c))
         if twin is not None:
             log(f"  merge {own['name']:<16} -> {twin['name']:<14} identical render (merged)")
-            twin["covers"] = [*twin["covers"], c]
-            gone.add(id(own))
+            _absorb(twin, own, c, gone)
             continue
         same, semis = audio.same_sound(render(d["key"]), render(c), SR)
         if same and cfg.get("merge_same_sound", True):
             log(f"  merge {own['name']:<16} -> {name:<14} the same sound {semis:+.1f} semitones (merged)")
-            d["covers"] = [*d["covers"], c]
-            gone.add(id(own))
+            _absorb(d, own, c, gone)
             pitched.add(id(d))
             continue
         s_d, covers, _ = build_drum({**d, "covers": [d["key"], c]}, cfg, munt, tables)
         s_o, _, _ = build_drum(own, cfg, munt, tables)
         x = render(c)
-        ref = x[audio.onset(x):]
+        ref = audio.onset_cut(x)
         a = docsim2.drum_db(ref, SR, s_d.data, s_d.rate, covers[c][0], s_d.seconds)
         b = docsim2.drum_db(ref, SR, s_o.data, s_o.rate, 0, s_o.seconds)
-        keep = a - b <= limit or own["name"] in force
-        log(f"  merge {own['name']:<16} -> {name:<14} {a:+5.1f} vs own {b:+5.1f} dB: "
-            f"{a - b:+4.1f} ({_merge_word(a - b <= limit, own['name'] in force)})")
-        if not keep and grants is not None:
-            grants.append((own["name"], a - b, "drum"))
+        keep = _judge_merge(own["name"], name, a, b, limit, force, grants, "drum", log)
         if keep:
-            d["covers"] = [*d["covers"], c]
-            gone.add(id(own))
+            _absorb(d, own, c, gone)
         else:
             kept[digest(c)] = own
     for d in drum:
@@ -209,7 +200,7 @@ def _best_drum_key(d: dict, hits: dict[int, float], digest, render, cfg: dict, m
     for k in cands:
         s, covers, _ = build_drum({**d, "key": k}, cfg, munt, tables)
         tot = sum(hits.get(c, 0.0) for c in covered) or 1.0
-        score = sum(hits.get(c, 0.0) * docsim2.drum_db(render(c)[audio.onset(render(c)):], SR, s.data, s.rate,
+        score = sum(hits.get(c, 0.0) * docsim2.drum_db(audio.onset_cut(render(c)), SR, s.data, s.rate,
                                                         covers[c][0], s.seconds) for c in covered) / tot
         if best is None or score < best[0]:
             best = (score, k)
@@ -218,8 +209,57 @@ def _best_drum_key(d: dict, hits: dict[int, float], digest, render, cfg: dict, m
     return best[1]
 
 
+def _add_held(w: dict[int, float], n: Note) -> None:
+    """Add note `n`'s held seconds to `w`, the seconds held per key."""
+    w[n.key] = w.get(n.key, 0.0) + (n.off - n.t)
+
+
+def _rhythm_hits(songs: list) -> dict[int, float]:
+    """How many times the songs hit each rhythm key."""
+    hits: dict[int, float] = {}
+    for notes, _ in songs:
+        for n in notes:
+            if n.channel == RHYTHM:
+                hits[n.key] = hits.get(n.key, 0.0) + 1
+    return hits
+
+
+def _zone_cost(m: dict, cfg: dict) -> list[int]:
+    """DOC blocks one more zone of sound `m` takes: its attack and its loop."""
+    return [ntp_block(m.get("ntp_attack_bytes", cfg["attack_bytes"])), ntp_block(cfg["loop_bytes"])]
+
+
+def _log_pitches(plans: dict, count: dict[str, int], log) -> None:
+    """One line per sound: the pitch plan it ended with, `count[name]` zones."""
+    for name, (ps, secs, now, _) in plans.items():
+        p = ps[count[name] - 1]
+        log(f"  pitch {name:<13} {secs:6.1f} s of notes: {now:+5.1f} -> {p.error_db:+5.1f} dB  "
+            f"{pitchplan.describe(p)}")
+
+
 def _merge_word(cheap: bool, forced: bool) -> str:
     return "merged" if cheap else "merged: a loop took its pages" if forced else "own sample"
+
+
+def _absorb(target: dict, own: dict, covered, gone: set) -> None:
+    """Merge: `target`'s sample also covers `covered` (a program or rhythm key), and entry `own`,
+    whose sample it replaces, is gone."""
+    target["covers"] = [*target["covers"], covered]
+    gone.add(id(own))
+
+
+def _judge_merge(own: str, into: str, merged_db: float, own_db: float, limit: float, force: set,
+                 grants: list | None, kind: str, log) -> bool:
+    """Whether sound `own` merges into `into`, given the dB each scores (`merged_db` playing its
+    notes from `into`'s sample, `own_db` from its own): within `limit`, or forced. Logs the verdict
+    and, when the own sample is kept, records what it gains in `grants` (kind: "melodic" or "drum")."""
+    cost = merged_db - own_db
+    keep = cost <= limit or own in force
+    log(f"  merge {own:<16} -> {into:<14} {merged_db:+5.1f} vs own {own_db:+5.1f} dB: "
+        f"{cost:+4.1f} ({_merge_word(cost <= limit, own in force)})")
+    if not keep and grants is not None:
+        grants.append((own, cost, kind))
+    return keep
 
 
 def melodic_entry(spec: dict, prog: int, key: int) -> dict | None:
@@ -254,8 +294,48 @@ def key_weights(w: dict[int, float], cfg: dict) -> dict[int, float]:
     return {k: share / len(w) + (1 - share) * v / total for k, v in w.items()}
 
 
+class PitchEntry(NamedTuple):
+    """A melodic sound's pitch plans: `plans` for 1..pitch_max_zones zones, `seconds` of notes,
+    the `error_db` of the configured key at its usual rate, and whether it is a `one_shot`."""
+    plans: list
+    seconds: float
+    error_db: float
+    one_shot: bool
+
+
+class ZoneBuy(NamedTuple):
+    """An extra zone the value budget bought: its `value` per page, the `sound`, how many `zones`
+    it then has, and the `pages` it took. Field order is the sort order the loop trading relies on."""
+    value: float
+    sound: str
+    zones: int
+    pages: int
+
+
+class SampleSet(NamedTuple):
+    """What sample_set builds for a set of songs."""
+    samples: list
+    programs: dict
+    drums: dict
+
+
+class SongJob(NamedTuple):
+    """One song's build, sent to a worker process (_build_song)."""
+    song: object
+    song_cfg: dict
+    spec: dict
+    cfg: dict
+    shared: SampleSet | None
+    last_page: int
+    tables: object
+    munt: object
+    cc7: object
+    out_dir: Path
+    game: object
+
+
 def _pitch_plans(spec: dict, usage_notes: list[tuple[int, Note]], cfg: dict, tables, munt: Munt
-                 ) -> dict[str, tuple[list[pitchplan.Plan], float, float]]:
+                 ) -> dict[str, PitchEntry]:
     """Per melodic entry (by name): (plans for 1..pitch_max_zones zones, note seconds, the error
     of the configured key at its usual rate, whether it is planned as a one-shot)."""
     weights: dict[str, dict[int, float]] = {}
@@ -263,16 +343,35 @@ def _pitch_plans(spec: dict, usage_notes: list[tuple[int, Note]], cfg: dict, tab
         m = melodic_entry(spec, prog, n.key)
         if m is not None:
             w = weights.setdefault(m["name"], {})
-            w[n.key] = w.get(n.key, 0.0) + (n.off - n.t)
+            _add_held(w, n)
     loop, min_rate = cfg["loop_bytes"], cfg["min_rate"]
     max_rate = cfg.get("pitch_max_rate", cfg["max_rate"])
     hold = spec.get("hold_seconds", 2.0)
 
+    tunings: dict = {}
+
+    def tuned(k: int, r: float, whole: bool) -> tuple | None:
+        if (k, r, whole) not in tunings:
+            try:
+                tunings[k, r, whole] = best_tuning(key_hz(k), tables, r * 0.97, r * 1.03, loop, k, k, k, whole_cycles=whole)
+            except ValueError:
+                tunings[k, r, whole] = None
+        return tunings[k, r, whole]
+
     def base_note(k: int, r: float, whole: bool) -> int | None:
-        try:
-            return best_tuning(key_hz(k), tables, r * 0.97, r * 1.03, loop, k, k, k, whole_cycles=whole)[3]
-        except ValueError:
-            return None
+        t = tuned(k, r, whole)
+        return None if t is None else t.base_note
+
+    # The period table's whole-number periods step unevenly where they are small (the top
+    # octave: up to 50 cents), so a key far above its sample can't be played in tune: each
+    # cent past `pitch_free_cents` costs `pitch_cents_db`, and a key more than `pitch_max_cents`
+    # off is a wrong note, short or not: 100 dB, so such a sound gets another zone or a better
+    # key (Atlantis 147's Clarinet 1, keys 45-101 from key 76: its top notes 36 cents off)
+    free_c, per_c = cfg.get("pitch_free_cents", 15.0), cfg.get("pitch_cents_db", 2.0)
+    max_c = cfg.get("pitch_max_cents", 25.0)
+
+    def cents_db(c: float) -> float:
+        return per_c * max(0.0, c - free_c) + (100.0 if c > max_c else 0.0)
 
     out = {}
     for m in spec["melodic"]:
@@ -282,7 +381,40 @@ def _pitch_plans(spec: dict, usage_notes: list[tuple[int, Note]], cfg: dict, tab
 
         def render(key: int, prog=m["program"]) -> np.ndarray:
             x = cached_render(munt, prog, key, hold)
-            return x[audio.onset(x):]
+            return audio.onset_cut(x)
+
+        pitch: dict[int, float] = {}
+
+        def pitch_hz(key: int, prog=m["program"]) -> float:
+            """The pitch the build tunes to: measured on the render (build_melodic), not the key's
+            nominal one (ReggaeBass at key 34 is 12 cents flat)."""
+            if key not in pitch:
+                x = cached_render(munt, prog, key, hold)
+                pitch[key] = SR / audio.refine_period(x, audio.onset(x) + int(0.25 * SR), key_hz(key))
+            return pitch[key]
+
+        spans: dict = {}
+
+        def span_cost(c, lo: int, hi: int, whole: bool = True, w=None) -> float:
+            """The tuning's cost over keys lo..hi, as the build tunes the zone: over all of them
+            (best_tuning's RMS), from the measured pitch, within 3 % of the planned rate. Tuned at
+            its own key alone, the plan saw MI2 222's ReggaeBass (keys 26-67 from key 34) at most
+            21 cents off; built, keys 66-67 were 29-33 cents off (2026-11-17)."""
+            tag = (c.key, c.rate, lo, hi, whole)
+            if tag not in spans:
+                try:
+                    _, _, rate, n0, ft = best_tuning(pitch_hz(c.key), tables, c.rate * 0.97, c.rate * 1.03, loop,
+                                                     c.key, min(lo, c.key), max(hi, c.key), whole_cycles=whole)
+                except ValueError:
+                    spans[tag] = np.inf
+                    return np.inf
+                cost = 0.0
+                for n, wt in w.items():
+                    if lo <= n <= hi:
+                        cents = abs(1200 * math.log2(PAL / tables[ft][n0 + n - c.key] / rate) - 100 * (n - c.key))
+                        cost += wt * cents_db(cents)
+                spans[tag] = cost
+            return spans[tag]
 
         def shot_rate(key: int, m=m) -> float | None:
             """The rate this sound would be a one-shot at, sampled at `key` (build_melodic's
@@ -317,9 +449,18 @@ def _pitch_plans(spec: dict, usage_notes: list[tuple[int, Note]], cfg: dict, tab
         cands = pitchplan.candidates(min(w), max(w), lambda k: rates(k, shots),
                                      lambda k, r: base_note(k, r, whole=not shots))
         now_rates = [shot_rate(m["key"])] if shots else pitchplan.loop_rates(m["key"], loop, min_rate, cfg["max_rate"])
+        # only rates from which the period table reaches every played key, as the candidates'
+        # (MI2 177's ReggaeBass kept key 38 at 18795 Hz for keys 29-72: key 72 is past the
+        # table there, so the build tuned it a note lower, every note 30 cents flat)
+        now_rates = [r for r in now_rates if r and any(
+            c.key == m["key"] and c.lo_ok <= min(w) and c.hi_ok >= max(w)
+            for c in pitchplan.candidates(m["key"], m["key"], lambda k, r=r: [r],
+                                          lambda k, r: base_note(k, r, whole=not shots)))]
         wp = key_weights(w, cfg)
-        plans = pitchplan.plan(wp, cands, err, cfg.get("pitch_max_zones", 1))
-        now = (sum(wt * err(m["key"], now_rates[0], k) for k, wt in wp.items()) / sum(wp.values())
+        tune = functools.partial(span_cost, whole=not shots, w=wp)
+        plans = pitchplan.plan(wp, cands, err, cfg.get("pitch_max_zones", 1), span_cost=tune)
+        now = ((sum(wt * err(m["key"], now_rates[0], k) for k, wt in wp.items())
+                + tune(pitchplan.Candidate(m["key"], now_rates[0], 0, 127), min(wp), max(wp))) / sum(wp.values())
                if now_rates else float("nan"))
         err.save()
         # the measure sees the first 0.6 s, not the loop the new key and rate get: move only
@@ -328,7 +469,7 @@ def _pitch_plans(spec: dict, usage_notes: list[tuple[int, Note]], cfg: dict, tab
         if plans and now_rates and now - plans[0].error_db < cfg.get("pitch_move_gain_db", 0.5):
             plans[0] = pitchplan.Plan((pitchplan.Zone(min(w), max(w), m["key"], now_rates[0], now),), now)
         if plans:
-            out[m["name"]] = (plans, sum(w.values()), now, shots)
+            out[m["name"]] = PitchEntry(plans, sum(w.values()), now, shots)
     return out
 
 
@@ -367,11 +508,8 @@ def _extra_zones(plans: dict, samples: list[ModSample], spec: dict, cfg: dict, l
             break
         name = best[1]
         m = entry[name]
-        extra = [ntp_block(m.get("ntp_attack_bytes", cfg["attack_bytes"])), ntp_block(cfg["loop_bytes"])]
-        try:
-            docram.allocate([docram.Wave(f"b{i}", bytes(b)) for i, b in enumerate(sorted(blocks + extra, reverse=True))],
-                            0, last_page)
-        except ValueError:
+        extra = _zone_cost(m, cfg)
+        if not docram.fits(blocks + extra, last_page):
             plans = {k: v for k, v in plans.items() if k != name}     # no room for this one: try the others
             continue
         blocks += extra
@@ -440,28 +578,23 @@ def _loop_from(s: ModSample, key: int) -> float:
 
 
 def _budget(plans, samples, song_spec, unplanned, songs, usage_notes, cfg, last_page, tables, munt, log,
-            alone: Alone | None = None) -> tuple[dict[str, int], dict[str, int], dict]:
+            alone: Alone) -> tuple[dict[str, int], dict[str, int], dict]:
     """Exposures and drum steps for _value_budget, which it runs; logs its choices. Returns
     (zones per sound, drum bytes, what the loop budget needs to trade pages with it: the
     exposures, their total, and the drum upgrades taken)."""
     limit = cfg.get("exposure_cap_s", 0.6)       # each note counted up to the window the measure sees
     cap = lambda d: min(d, limit)
     exposure: dict[str, float] = {}
-    alone = alone or Alone(songs)
     for prog, n in usage_notes:
         m = melodic_entry(unplanned, prog, n.key)
         if m is not None:
             exposure[m["name"]] = exposure.get(m["name"], 0.0) + alone.exposure(n, 0.0, limit)
-    hits: dict[int, float] = {}
-    for notes, _ in songs:
-        for n in notes:
-            if n.channel == RHYTHM:
-                hits[n.key] = hits.get(n.key, 0.0) + 1
+    hits = _rhythm_hits(songs)
     steps = {}
     for d in song_spec["drum"]:
         st = drum_steps(d, cfg, munt, tables, hits)
         steps[d["name"]] = st
-        exposure[d["name"]] = sum(hits.get(c, 0.0) for c in d["covers"]) * cap(st[0][2])
+        exposure[d["name"]] = sum(hits.get(c, 0.0) for c in d["covers"]) * cap(st[0].seconds)
     # sounds by their own names (unplanned): a sound too wide for one sample starts zoned already
     taken: list = []
     zones: list = []
@@ -474,7 +607,7 @@ def _budget(plans, samples, song_spec, unplanned, songs, usage_notes, cfg, last_
 
 
 def _value_budget(plans: dict, samples: list[ModSample], spec: dict, cfg: dict, last_page: int,
-                  exposure: dict[str, float], steps: dict[str, list[tuple[int, float, float]]],
+                  exposure: dict[str, float], steps: dict[str, list[DrumStep]],
                   taken: list | None = None, zones: list | None = None
                   ) -> tuple[dict[str, int], dict[str, int], list[str]]:
     """sample_budget = "value": extra key zones and bigger drum blocks compete for the same DOC
@@ -489,7 +622,7 @@ def _value_budget(plans: dict, samples: list[ModSample], spec: dict, cfg: dict, 
     level = {name: 0 for name in steps}
     entry = {m["name"]: m for m in spec["melodic"]}
     blocks = [b for s in samples if s.kind != "drum" for b in s.ntp_blocks()]
-    drum_blocks = {name: st[0][0] for name, st in steps.items()}
+    drum_blocks = {name: st[0].size for name, st in steps.items()}
     slots = MAX_SAMPLES - len(samples)
     total = sum(exposure.values()) or 1.0
     floor = cfg.get("upgrade_min_db_per_page", 0.01)
@@ -497,16 +630,10 @@ def _value_budget(plans: dict, samples: list[ModSample], spec: dict, cfg: dict, 
     # an extra zone's dB against a loop's: the user found MI163/MI167's moved zones "about the same"
     # and wanted MI160's organ loop over zones (2026-11-13)
     zone_w = cfg.get("zone_value_weight", 1.0)
-    zone_cost = lambda m: [ntp_block(m.get("ntp_attack_bytes", cfg["attack_bytes"])), ntp_block(cfg["loop_bytes"])]
     lines = []
 
     def fits(extra: list[int], drums: dict[str, int]) -> bool:
-        bl = sorted(blocks + extra + list(drums.values()), reverse=True)
-        try:
-            docram.allocate([docram.Wave(f"b{i}", bytes(b)) for i, b in enumerate(bl)], 0, last_page)
-            return True
-        except ValueError:
-            return False
+        return docram.fits(blocks + extra + list(drums.values()), last_page)
     banned: set = set()
     while True:
         opts = []
@@ -514,21 +641,21 @@ def _value_budget(plans: dict, samples: list[ModSample], spec: dict, cfg: dict, 
             z = count[name]
             if z < len(ps) and slots > 0 and ("zone", name) not in banned:
                 g = pitchplan.gain_db(ps[z - 1], ps[z])
-                pages = sum(zone_cost(entry[name])) // 256
+                pages = sum(_zone_cost(entry[name], cfg)) // 256
                 opts.append((zone_w * g * exposure.get(name, 0.0) / total / pages, "zone", name, z + 1, g, pages))
         for name, st in steps.items():
             i = level[name]
             for j in range(i + 1, len(st)):
                 if ("drum", name, j) in banned:
                     continue
-                g, pages = st[i][1] - st[j][1], (st[j][0] - st[i][0]) // 256
+                g, pages = st[i].err_db - st[j].err_db, (st[j].size - st[i].size) // 256
                 opts.append((drum_w * g * exposure.get(name, 0.0) / total / pages, "drum", name, j, g, pages))
         opts = [o for o in opts if o[0] >= floor]
         if not opts:
             break
         v, kind, name, to, g, pages = max(opts)
         if kind == "zone":
-            extra = zone_cost(entry[name])
+            extra = _zone_cost(entry[name], cfg)
             if not fits(extra, drum_blocks):
                 banned.add(("zone", name))
                 continue
@@ -536,16 +663,16 @@ def _value_budget(plans: dict, samples: list[ModSample], spec: dict, cfg: dict, 
             slots -= 1
             count[name] = to
             if zones is not None:                       # (value per page, sound, its zones now, pages)
-                zones.append((v, name, to, pages))
+                zones.append(ZoneBuy(v, name, to, pages))
             lines.append(f"  budget zone {name:<13} -> {to} zones: {g:+.1f} dB, {pages} pages ({v:.3f}/page)")
         else:
-            trial = {**drum_blocks, name: steps[name][to][0]}
+            trial = {**drum_blocks, name: steps[name][to].size}
             if not fits([], trial):
                 banned.add(("drum", name, to))
                 continue
             st = steps[name]
-            lines.append(f"  budget drum {name:<13} {st[level[name]][0] // 256:3d} -> {st[to][0] // 256:3d} pages: "
-                         f"{st[level[name]][1]:+.1f} -> {st[to][1]:+.1f} dB ({v:.3f}/page)")
+            lines.append(f"  budget drum {name:<13} {st[level[name]].size // 256:3d} -> {st[to].size // 256:3d} pages: "
+                         f"{st[level[name]].err_db:+.1f} -> {st[to].err_db:+.1f} dB ({v:.3f}/page)")
             if taken is not None:                       # (drum, from level, to level, value per page)
                 taken.append((name, level[name], to, v))
             drum_blocks, level[name] = trial, to
@@ -557,10 +684,12 @@ def docsim2_scorer(munt: Munt, cfg: dict, seconds: float = 3.0) -> docsim2.Score
     build/cache/docsim2.json (keyed by what is played, like docsim.json)."""
     def render(prog, key):
         x = cached_render(munt, prog, key, seconds)
-        return x[audio.onset(x):]
+        return audio.onset_cut(x)
     return docsim2.Scorer(render, SR, seconds, munt.cache.parent / "docsim2.json", name=lambda p: doc_key(munt, p),
                           mod_weight=cfg.get("docsim2_mod_weight", 1.0),
-                          live_weight=cfg.get("docsim2_live_weight", 0.0))
+                          live_weight=cfg.get("docsim2_live_weight", 0.0),
+                          vib_weight=cfg.get("docsim2_vib_weight", 0.0),
+                          fine_weight=cfg.get("docsim2_fine_weight", 0.0))
 
 
 def _loop_score(samples: list[ModSample], melodic: list[dict], ranges: dict, weights: dict[int, dict[int, float]],
@@ -573,7 +702,7 @@ def _loop_score(samples: list[ModSample], melodic: list[dict], ranges: dict, wei
         m = melodic[i]
         if (i, z) not in built:
             built[(i, z)] = samples[i] if z == samples[i].loop_len else build_melodic(
-                {**m, "ntp_loop_bytes": z}, {**cfg, "one_shots": False},
+                {**m, "ntp_shot_bytes": z & ~SHOT} if z & SHOT else {**m, "ntp_loop_bytes": z}, {**cfg, "one_shots": False},
                 ranges.get(m["slot"], (m["key"], m["key"])), munt, tables, hold)[0]
         return scorer.sample_db(built[(i, z)], m["program"], docsim2.pick_keys(weights.get(i, {m["key"]: 1.0})))
     return score
@@ -581,14 +710,17 @@ def _loop_score(samples: list[ModSample], melodic: list[dict], ranges: dict, wei
 
 def _valued_loops(samples: list[ModSample], song_spec: dict, ranges: dict, usage: dict[int, float],
                   usage_notes: list[tuple[int, Note]], programs: dict, cfg: dict, last_page: int, tables, munt: Munt,
-                  log, trade: dict | None = None, songs=(), blocked: list | None = None
+                  log, trade: dict | None = None, songs=(), blocked: list | None = None,
+                  blocked_sets: list | None = None, sets_bought: list | None = None
                   ) -> tuple[dict[int, int], dict[str, int]]:
     """Loop sizes by measured value (ntpsamples.plan_loops_valued): every raw size a steady
     sound allows is built as it would ship and scored with docsim2 against Munt, on up to 5
     of its keys (weighted by held note-seconds). With `trade` (the value budget's exposures and
     drum upgrades, on docsim2's scale too: pitch_measure = "docsim2"), a loop is valued like a
     zone or drum (dB x share of the set's exposure, per page) and may take back drum upgrades
-    worth less per page. Returns (loop sizes, drum bytes after any take-back, by name)."""
+    worth less per page. `blocked_sets` and `sets_bought` (sets_take_zones) collect the movement
+    sets that didn't fit, as (value per page, sample names, pages), and those bought, as (worth,
+    sample names). Returns (loop sizes, drum bytes after any take-back, by name)."""
     hold = song_spec.get("hold_seconds", 2.0)
     melodic = song_spec["melodic"]                  # build_samples puts melodic samples first, in order
     weights: dict[int, dict[int, float]] = {}
@@ -604,7 +736,7 @@ def _valued_loops(samples: list[ModSample], song_spec: dict, ranges: dict, usage
         si = sample_for(programs, prog, n.key)
         if si is not None:
             w = weights.setdefault(si, {})
-            w[n.key] = w.get(n.key, 0.0) + (n.off - n.t)
+            _add_held(w, n)
             a = _loop_from(samples[si], n.key) if after else 0.0
             exposure[si] = exposure.get(si, 0.0) + alone.exposure(n, a, limit)
             c = short.setdefault(si, [0, 0])
@@ -623,17 +755,26 @@ def _valued_loops(samples: list[ModSample], song_spec: dict, ranges: dict, usage
         for name, frm, to, v in trade["taken"]:
             if name in index:
                 st = trade["steps"][name]
-                revertible.append((v, index[name], st[frm][0], st[to][0], name))
+                revertible.append((v, index[name], st[frm].size, st[to].size, name))
     stuck: list = []
+    b_sets: list = []
+    bought: list = []
     sizes, lines, reverted = plan_loops_valued(
         samples, exposure if (trade or after or alone.weight) else usage, last_page, cfg.get("max_loop_bytes", 16384), score,
         cfg.get("loop_min_db_per_page", 0.0), total=trade["total"] if trade else None, revertible=revertible,
-        blocked=stuck)
+        blocked=stuck,
+        sound={i: melodic[i]["program"] for i, s in enumerate(samples)
+               if s.kind == "melodic" and i < len(melodic)} if cfg.get("sync_loops") else None,
+        singles_give_way=bool(cfg.get("long_shots")), blocked_sets=b_sets, sets_bought=bought)
     scorer.cache.save()
     for line in lines:
         log(line)
     if blocked is not None:                         # (value per page, sample name, size, pages)
         blocked += [(v, samples[i].name, z, pages) for v, i, z, pages in stuck]
+    if blocked_sets is not None:
+        blocked_sets += [(v, tuple(samples[i].name for i, _ in items), pages) for v, items, pages in b_sets]
+    if sets_bought is not None:
+        sets_bought += [(w, tuple(samples[i].name for i in idx)) for w, idx in bought]
     return sizes, {samples[i].name: b for i, b in reverted.items()}
 
 
@@ -654,7 +795,7 @@ def inharmonic_warnings(samples: list[ModSample], programs: dict, usage_notes: l
             continue
         for k in sorted({min(ks), max(ks)}):
             x = cached_render(munt, prog, k, hold)
-            ref = x[audio.onset(x):]
+            ref = audio.onset_cut(x)
             got = docsim2.play_sample(s, k - s.key0, hold)
             excess = docsim2.inharmonic_db(got, docram.DOC_RATE, key_hz(k)) - docsim2.inharmonic_db(ref, SR, key_hz(k))
             if excess > limit_db:
@@ -689,7 +830,7 @@ def drop_least_used(spec: dict, songs: list[tuple[list[Note], dict]], room: int,
 
 
 def sample_set(spec: dict, cfg: dict, songs: list[tuple[list[Note], dict]], last_page: int, tables,
-               munt: Munt, log=lambda *a: None, _force: frozenset = frozenset()) -> tuple[list[ModSample], dict, dict]:
+               munt: Munt, log=lambda *a: None, _force: frozenset = frozenset()) -> SampleSet:
     """(samples, programs, drums) for the sounds these songs play, with loop sizes planned into
     the DOC RAM they leave free (pages up to `last_page`). One song: a per-song set; all songs:
     the shared set. With `pitch_plan`, each sound's sampled key(s), zones and rate are chosen
@@ -718,7 +859,14 @@ def sample_set(spec: dict, cfg: dict, songs: list[tuple[list[Note], dict]], last
             usage_notes.append((program_of(n, chan_prog), n))
     song_spec = {**spec, "melodic": [m for m in spec["melodic"] if m["slot"] in used],
                  "drum": [d for d in spec["drum"] if keys & set(d["covers"])]}
-    build = lambda sp, c=cfg: build_samples(sp, c, ranges, munt, tables, log=lambda *a: None)
+    note_ranges = ranges
+
+    def ranges_of(sp: dict) -> dict:
+        """Each slot's keys in this spec: the notes' range, a planned zone's own keys. Taken from
+        the spec, not kept: a re-plan that is turned down (sets_take_zones, loops_take_zones)
+        must not leave its zones' keys behind for the final build."""
+        return {**note_ranges, **{m["slot"]: m["zone_keys"] for m in sp["melodic"] if "zone_keys" in m}}
+    build = lambda sp, c=cfg: build_samples(sp, c, ranges_of(sp), munt, tables, log=lambda *a: None)
     every = song_spec
     all_plans = _pitch_plans(song_spec, usage_notes, cfg, tables, munt) if cfg.get("pitch_plan") else {}
 
@@ -730,10 +878,7 @@ def sample_set(spec: dict, cfg: dict, songs: list[tuple[list[Note], dict]], last
                 melodic.append(m)
                 continue
             ps, _, _, shot = plans[m["name"]]
-            for z in _zone_entries(m, ps[count[m["name"]] - 1], shot):
-                if "zone_keys" in z:
-                    ranges[z["slot"]] = z["zone_keys"]        # tune each zone for its own keys
-                melodic.append(z)
+            melodic += _zone_entries(m, ps[count[m["name"]] - 1], shot)   # each tuned for its zone_keys
         return {**unplanned, "melodic": melodic}
 
     # Loops are planned with every melodic sound looped; one-shots are decided afterwards, so a
@@ -764,17 +909,11 @@ def sample_set(spec: dict, cfg: dict, songs: list[tuple[list[Note], dict]], last
                                                  last_page, tables, munt, log, Alone(songs, cfg.get("alone_weight", 0.0)))
         song_spec = {**planned(count), "drum": [{**d, "ntp_bytes": drum_bytes[d["name"]]} if d["name"] in drum_bytes
                                                 else d for d in song_spec["drum"]]}
-        for name, (ps, secs, now, _) in plans.items():
-            p = ps[count[name] - 1]
-            log(f"  pitch {name:<13} {secs:6.1f} s of notes: {now:+5.1f} -> {p.error_db:+5.1f} dB  "
-                f"{pitchplan.describe(p)}")
+        _log_pitches(plans, count, log)
         samples, programs, drums = build(song_spec, {**cfg, "one_shots": False})
     elif plans:
         count = _extra_zones(plans, samples, unplanned, cfg, last_page)   # by name: see _budget
-        for name, (ps, secs, now, _) in plans.items():
-            p = ps[count[name] - 1]
-            log(f"  pitch {name:<13} {secs:6.1f} s of notes: {now:+5.1f} -> {p.error_db:+5.1f} dB  "
-                f"{pitchplan.describe(p)}")
+        _log_pitches(plans, count, log)
         if any(c > 1 for c in count.values()):
             song_spec = planned(count)
             samples, programs, drums = build(song_spec, {**cfg, "one_shots": False})
@@ -786,61 +925,113 @@ def sample_set(spec: dict, cfg: dict, songs: list[tuple[list[Note], dict]], last
                 usage[si] = usage.get(si, 0.0) + (n.off - n.t)
         return usage
     usage = held(programs)
-    if cfg.get("loop_budget", "usage") == "docsim2":
-        trade = budget_info if cfg.get("pitch_measure", "docsim") == "docsim2" else None   # one scale only
-        for _ in range(4):
-            lines: list[str] = []
-            blocked: list = []
-            sizes, reverted = _valued_loops(samples, song_spec, ranges, usage, usage_notes, programs, cfg, last_page,
-                                            tables, munt, lines.append, trade, songs=songs, blocked=blocked)
-            owns = _own_sample_values(grants, trade, samples, cfg) if trade else []
-            back = _zones_for_loop(blocked, trade, count, plans, owns) if trade and cfg.get("loops_take_zones") else None
-            if back is None:
-                if blocked:
-                    v, name, z, pages = max(blocked)
-                    lines.append(f"  loop blocked {name:<16} {z:5d} B, {pages} pages ({v:.4f}/page): no cheaper "
-                                 f"upgrades free its pages")
-                break
-            want, gave, log_back, remerge = back
-            if remerge:                                 # own samples go back to their merge: build again from the top
-                again: list[str] = []
-                res = sample_set(whole, cfg, songs, last_page, tables, munt, again.append, _force | remerge)
-                own = _sound_of(want[1], plans)
-                if any(sm.loop_len >= want[2] for sm in res[0] if sm.name == own or sm.name.startswith(f"{own} ")):
-                    for line in log_back + again:
-                        out(line)
-                    return res
-                lines.append(f"  loop {want[1]} {want[2]} B would need own samples merged, but still wouldn't fit")
-                break
-            trial_spec = {**planned(gave), "drum": song_spec["drum"]}
-            t_samples, t_programs, t_drums = build(trial_spec, {**cfg, "one_shots": False})
-            t_lines: list[str] = []
-            t_sizes, t_rev = _valued_loops(t_samples, trial_spec, ranges, held(t_programs), usage_notes, t_programs,
-                                           cfg, last_page, tables, munt, t_lines.append, trade, songs=songs)
-            got = {t_samples[i].name: z for i, z in t_sizes.items()}
-            if got.get(want[1], 0) < want[2]:           # the loop still didn't get its pages: keep the zones
-                lines.append(f"  loop {want[1]} {want[2]} B would need zones back, but still wouldn't fit")
-                break
-            for line in log_back:
-                log(line)
-            changed = {name for name in gave if gave[name] != count[name]}
-            count = gave
-            trade["zones"] = [zn for zn in trade["zones"] if zn[2] <= count[zn[1]]]
-            song_spec, samples, programs, drums = trial_spec, t_samples, t_programs, t_drums
-            usage = held(programs)
-            for name in sorted(changed):
-                p = plans[name][0][count[name] - 1]
-                log(f"  pitch {name:<13} now {count[name]} zones: {p.error_db:+5.1f} dB  {pitchplan.describe(p)}")
-        for line in lines:
+    if cfg.get("loop_budget", "docsim2") != "docsim2":
+        raise SystemExit(f"loop_budget = {cfg['loop_budget']!r}: the usage-per-byte loop planner was removed "
+                         "(2026-11-18); loops are always priced by docsim2, so drop the setting")
+    trade = budget_info if cfg.get("pitch_measure", "docsim") == "docsim2" else None   # one scale only
+    tried: set[str] = set()                     # sounds that tried giving up a zone for their movement
+    for _ in range(8 if cfg.get("sets_take_zones") else 4):
+        lines: list[str] = []
+        blocked: list = []
+        b_sets: list = []
+        now_bought: list = []
+        sizes, reverted = _valued_loops(samples, song_spec, ranges_of(song_spec), usage, usage_notes, programs, cfg, last_page,
+                                        tables, munt, lines.append, trade, songs=songs, blocked=blocked,
+                                        blocked_sets=b_sets, sets_bought=now_bought)
+        have = {_sound_of(names[0], plans) for _, names in now_bought}     # sounds whose movement is in
+        owns = _own_sample_values(grants, trade, samples, cfg) if trade else []
+        back = _zones_for_loop(blocked, trade, count, plans, owns) if trade and cfg.get("loops_take_zones") else None
+        if back is None and trade and cfg.get("sets_take_zones") and b_sets:
+            # a sound whose movement set didn't fit may give up its own last zone for it
+            # (a whistle with vibrato in 2 zones against a plain one in 3): re-planned
+            # with one zone fewer, kept if the set is then bought and worth more than the zone
+            took = None
+            for own, worth in _set_candidates(b_sets, plans, count, tried):
+                tried.add(own)
+                # the cheapest zones per page first (each sound's last zone; the set's own
+                # sound's too), while what they are worth in all stays below the set's worth
+                gave, lost, gone = dict(count), 0.0, []
+                while True:
+                    pool = [z for z in trade["zones"] if gave.get(z.sound) == z.zones and z.zones > 1]
+                    nxt = min(pool, default=None)
+                    if nxt is None or lost + nxt.value * nxt.pages >= worth:
+                        lines.append(f"  loop set {own:<16} keeps its zones: "
+                                     + ("no zone left to take back" if nxt is None else
+                                        f"the zones it would take ({lost + nxt.value * nxt.pages:.2f}) are worth more "
+                                        f"than its set ({worth:.2f})") + (f", after {', '.join(gone)}" if gone else ""))
+                        break
+                    gave[nxt.sound] = nxt.zones - 1
+                    lost += nxt.value * nxt.pages
+                    gone.append(f"{nxt.sound} {nxt.zones} -> {nxt.zones - 1}")
+                    trial_spec = {**planned(gave), "drum": song_spec["drum"]}
+                    t_samples, t_programs, t_drums = build(trial_spec, {**cfg, "one_shots": False})
+                    t_bought: list = []
+                    _valued_loops(t_samples, trial_spec, ranges_of(trial_spec), held(t_programs), usage_notes, t_programs, cfg,
+                                  last_page, tables, munt, lambda *a: None, trade, songs=songs, sets_bought=t_bought)
+                    got = max((w for w, names in t_bought if _sound_of(names[0], plans) == own), default=0.0)
+                    kept = {_sound_of(names[0], plans) for _, names in t_bought}
+                    # and every sound that had its movement keeps it (MI165: Trombone 1's set
+                    # then pushed Syn Brass4's out, so Shakuhachi's zone went for nothing)
+                    if got > lost and have <= kept:
+                        log(f"  loop set {own:<16} takes back zones {', '.join(gone)} ({lost:.2f} in all) "
+                            f"for its movement (set worth {got:.2f})")
+                        took = gave, trial_spec, t_samples, t_programs, t_drums
+                        break
+                if took is not None:
+                    break
+            if took is not None:
+                gave, song_spec, samples, programs, drums = took
+                count = gave
+                trade["zones"] = [z for z in trade["zones"] if z.zones <= count[z.sound]]
+                usage = held(programs)
+                for line in lines:
+                    if "keeps its zones" in line:
+                        log(line)
+                continue
+        if back is None:
+            if blocked:
+                v, name, z, pages = max(blocked)
+                lines.append(f"  loop blocked {name:<16} {size_label(z):>5} B, {pages} pages ({v:.4f}/page): no cheaper "
+                             f"upgrades free its pages")
+            break
+        want, gave, log_back, remerge = back
+        if remerge:                                 # own samples go back to their merge: build again from the top
+            again: list[str] = []
+            res = sample_set(whole, cfg, songs, last_page, tables, munt, again.append, _force | remerge)
+            own = _sound_of(want[1], plans)
+            if any(sm.loop_len >= want[2] for sm in res.samples if _is_sound(sm.name, own)):
+                for line in log_back + again:
+                    out(line)
+                return res
+            lines.append(f"  loop {want[1]} {want[2]} B would need own samples merged, but still wouldn't fit")
+            break
+        trial_spec = {**planned(gave), "drum": song_spec["drum"]}
+        t_samples, t_programs, t_drums = build(trial_spec, {**cfg, "one_shots": False})
+        t_lines: list[str] = []
+        t_sizes, t_rev = _valued_loops(t_samples, trial_spec, ranges_of(trial_spec), held(t_programs), usage_notes, t_programs,
+                                       cfg, last_page, tables, munt, t_lines.append, trade, songs=songs)
+        got = {t_samples[i].name: z for i, z in t_sizes.items()}
+        if got.get(want[1], 0) < want[2]:           # the loop still didn't get its pages: keep the zones
+            lines.append(f"  loop {want[1]} {want[2]} B would need zones back, but still wouldn't fit")
+            break
+        for line in log_back:
             log(line)
-        if reverted:
-            song_spec = {**song_spec, "drum": [{**d, "ntp_bytes": reverted[d["name"]]} if d["name"] in reverted else d
-                                               for d in song_spec["drum"]]}
-    else:
-        sizes = plan_loops(samples, usage, last_page, cfg.get("max_loop_bytes", 16384))
+        changed = {name for name in gave if gave[name] != count[name]}
+        count = gave
+        trade["zones"] = [z for z in trade["zones"] if z.zones <= count[z.sound]]
+        song_spec, samples, programs, drums = trial_spec, t_samples, t_programs, t_drums
+        usage = held(programs)
+        for name in sorted(changed):
+            p = plans[name][0][count[name] - 1]
+            log(f"  pitch {name:<13} now {count[name]} zones: {p.error_db:+5.1f} dB  {pitchplan.describe(p)}")
+    for line in lines:
+        log(line)
+    if reverted:
+        song_spec = {**song_spec, "drum": [{**d, "ntp_bytes": reverted[d["name"]]} if d["name"] in reverted else d
+                                           for d in song_spec["drum"]]}
     if cfg.get("one_shots", True) or any(sizes[i] != samples[i].loop_len for i in sizes):
         by_name = {samples[i].name: sz for i, sz in sizes.items()}
-        song_spec = {**song_spec, "melodic": [{**m, "ntp_loop_bytes": by_name.get(m["name"], cfg["loop_bytes"])}
+        song_spec = {**song_spec, "melodic": [_planned_size(m, by_name.get(m["name"], cfg["loop_bytes"]))
                                               for m in song_spec["melodic"]]}
         samples, programs, drums = build(song_spec)
     if cfg.get("inharmonic_check", True):
@@ -849,12 +1040,34 @@ def sample_set(spec: dict, cfg: dict, songs: list[tuple[list[Note], dict]], last
             log(line)
     for line in held_lines:
         out(line)
-    return samples, programs, drums
+    return SampleSet(samples, programs, drums)
+
+
+def _planned_size(m: dict, z: int) -> dict:
+    """A melodic spec with its planned loop size, or its long one-shot (SHOT | block bytes)."""
+    return {**m, "ntp_shot_bytes": z & ~SHOT} if z & SHOT else {**m, "ntp_loop_bytes": z}
+
+
+def _set_candidates(b_sets: list, plans: dict, count: dict[str, int], tried: set[str]
+                    ) -> list[tuple[str, float]]:
+    """Sounds whose movement set didn't fit and that have a zone to give up (more than one,
+    not tried yet): (sound, the set's worth: value x pages, its best try), the most worth first."""
+    best: dict[str, float] = {}
+    for v, names, pages in b_sets:
+        own = _sound_of(names[0], plans)
+        if own in plans and count.get(own, 1) > 1 and own not in tried:
+            best[own] = max(best.get(own, 0.0), v * pages)
+    return sorted(best.items(), key=lambda kv: -kv[1])
+
+
+def _is_sound(sample: str, sound: str) -> bool:
+    """Whether sample `sample` is `sound`'s: its sample or one of its zones ("<sound> <key>")."""
+    return sample == sound or sample.startswith(sound + " ")
 
 
 def _sound_of(sample: str, plans: dict) -> str:
     """The sound a sample belongs to: a zone is named "<sound> <key>"."""
-    return max((p for p in plans if sample == p or sample.startswith(p + " ")), key=len, default=sample)
+    return max((p for p in plans if _is_sound(sample, p)), key=len, default=sample)
 
 
 def _own_sample_values(grants: list, trade: dict, samples: list[ModSample], cfg: dict
@@ -864,7 +1077,7 @@ def _own_sample_values(grants: list, trade: dict, samples: list[ModSample], cfg:
     of the set's exposure (drums x drum_value_weight), over the pages its samples take."""
     out = []
     for name, g, kind in grants:
-        pages = sum(b for sm in samples if sm.name == name or sm.name.startswith(f"{name} ")
+        pages = sum(b for sm in samples if _is_sound(sm.name, name)
                     for b in sm.ntp_blocks()) // 256
         if pages:
             w = cfg.get("drum_value_weight", 1.0) if kind == "drum" else 1.0
@@ -890,7 +1103,7 @@ def _zones_for_loop(blocked: list, trade: dict, count: dict[str, int], plans: di
     left = dict(count)
     st = trade.get("steps", {})
     # drum upgrades cheaper than the loop: the loop planner takes those back itself
-    freed = sum((st[d][to][0] - st[d][frm][0]) // 256 for d, frm, to, dv in trade.get("taken", ()) if dv < v)
+    freed = sum((st[d][to].size - st[d][frm].size) // 256 for d, frm, to, dv in trade.get("taken", ()) if dv < v)
     lines: list[str] = []
     merge: set[str] = set()
     pool = sorted([(zv, "zone", zn, to, zp) for zv, zn, to, zp in trade.get("zones", ()) if zv < v and zn != own] +
@@ -928,11 +1141,7 @@ def check_fit(samples: list[ModSample], cfg: dict, last_page: int, log=lambda *a
         return out
 
     def fits(b: list[int]) -> bool:
-        try:
-            docram.allocate([docram.Wave(f"b{i}", bytes(n)) for i, n in enumerate(b)], 0, last_page)
-            return True
-        except ValueError:
-            return False
+        return docram.fits(b, last_page)
 
     need = sum(blocks()) // docram.PAGE
     cuts = [n for n in cfg.get("ntp_attack_bytes", {}) if any(s.name == n for s in samples)]
@@ -954,16 +1163,25 @@ def check_fit(samples: list[ModSample], cfg: dict, last_page: int, log=lambda *a
 
 def resolve_mode(conf: dict, variant: str) -> tuple[str, dict]:
     """(sample-set mode, settings) for a build variant: per-song, shared, or a [modes.<name>]
-    trial with a `base` mode. Settings layer as defaults < [modes.<base>] < [modes.<variant>];
-    a trial's `ntp_attack_bytes` adds to its base's instead of replacing them."""
+    trial with a `base`: per-song, shared or another [modes.<name>] (a chain, e.g. slides-per-song
+    on inst-per-song on per-song). Settings layer as defaults < the chain's modes, base first;
+    `ntp_attack_bytes` add up along the chain instead of replacing each other."""
     modes = conf.get("modes", {})
-    mode = variant if variant in SAMPLE_SETS else modes.get(variant, {}).get("base")
-    if mode not in SAMPLE_SETS:
-        raise SystemExit(f"samples must be per-song, shared or a [modes.<name>] with base = per-song/shared, "
-                         f"not {variant!r}")
-    cfg = {**conf["defaults"], **modes.get(mode, {}), **(modes.get(variant, {}) if variant != mode else {})}
-    if variant != mode and "ntp_attack_bytes" in modes.get(variant, {}):
-        cfg["ntp_attack_bytes"] = {**modes.get(mode, {}).get("ntp_attack_bytes", {}), **modes[variant]["ntp_attack_bytes"]}
+    chain, name = [], variant
+    while name not in SAMPLE_SETS:
+        if name in chain or name not in modes or "base" not in modes[name]:
+            raise SystemExit(f"samples must be per-song, shared or a [modes.<name>] whose `base` leads to "
+                             f"per-song/shared, not {variant!r}")
+        chain.append(name)
+        name = modes[name]["base"]
+    mode = name
+    cfg = {**conf["defaults"], **modes.get(mode, {})}
+    attack = dict(modes.get(mode, {}).get("ntp_attack_bytes", {}))
+    for name in reversed(chain):
+        cfg.update({k: v for k, v in modes[name].items() if k != "base"})
+        attack.update(modes[name].get("ntp_attack_bytes", {}))
+    if attack:
+        cfg["ntp_attack_bytes"] = attack
     return mode, cfg
 
 
@@ -1053,10 +1271,24 @@ def _build_song(job) -> tuple[str, object, str, str | None]:
         try:
             rep, err = _build_song_quiet(job)
         except Exception:
-            rep, err = None, f"{job[-1].prefix}{job[0].sid}: build failed\n{traceback.format_exc()}"
+            rep, err = None, f"{job.game.prefix}{job.song.sid}: build failed\n{traceback.format_exc()}"
         finally:
             forget_renders()                    # a worker builds many songs: don't keep them all
-    return job[0].sid, rep, buf.getvalue(), err
+            _give_back()
+    return job.song.sid, rep, buf.getvalue(), err
+
+
+def _give_back() -> None:
+    """Hand the song's freed memory back to the system. glibc keeps what a song's temporary
+    arrays freed: MI2 workers grew 230 -> 530 MB in 30 songs with under 1 MB live (tracemalloc,
+    2026-11-17); trimmed, 240 MB. A no-op without glibc's malloc_trim (macOS)."""
+    gc.collect()
+    if _TRIM is not None:
+        _TRIM(0)
+
+
+_libc = ctypes.util.find_library("c")
+_TRIM = getattr(ctypes.CDLL(_libc), "malloc_trim", None) if _libc else None
 
 
 def _gather(results) -> tuple[list[tuple[str, object]], list[tuple[str, str]]]:
@@ -1074,9 +1306,9 @@ def _gather(results) -> tuple[list[tuple[str, object]], list[tuple[str, str]]]:
     return reports, failed
 
 
-def _build_song_quiet(job) -> tuple[object, str | None]:
+def _build_song_quiet(job: SongJob) -> tuple[object, str | None]:
     """_build_song's work: (report, error or None)."""
-    song, song_cfg, spec, cfg, shared, last_page, tables, munt, cc7, out_dir, game = job
+    song, song_cfg, spec, cfg, shared, last_page, tables, munt, cc7, out_dir, game = job   # (SongJob)
     name = f"{game.prefix}{song.sid}"
     reserve = 255 - last_page
     if shared:
@@ -1088,12 +1320,43 @@ def _build_song_quiet(job) -> tuple[object, str | None]:
             return None, f"{name}: loops fail the tremolo/buzz check: " + "; ".join(bad)
         print(f"{name}: {len(samples)} samples, DOC {ntp_doc_pages(samples, last_page)}/256 pages "
               f"(reserve {reserve}); loops {loop_summary(samples, cfg)}")
+        print(f"{name}: rates (Hz) {rate_summary(samples)}")
     grid, patterns, rep = plan_tracks(song.path, samples, programs, drums, cfg, song_cfg, cc7)
+    if line := tuning_report(samples, rep.played, tables):
+        print(f"{name}: {line}")
     if ntp_oscillators([2 if k == "melodic" else 1 for k in rep.track_kinds]) is None:
         return None, f"{name}: NTP's converter can't assign oscillators to these tracks"
+    vmap = docvolume.measured_map() if cfg.get("doc_volume", "linear") == "measured" else None
     (out_dir / game.song_file(song.sid, "mod")).write_bytes(
-        mod_file(game.song_title(song.sid), samples, grid, patterns, tables))
+        mod_file(game.song_title(song.sid), samples, grid, patterns, tables, vmap))
     return rep, None
+
+
+def note_cents(s: ModSample, note: int, key: int, tables) -> float:
+    """Cents by which sample `s` played at table note `note` is off MIDI key `key` (against
+    the sample's own pitch at key0): NTP plays the note's whole-number period as it is."""
+    return 1200 * math.log2(PAL / tables[s.finetune][note] / s.rate) - 100 * (key - s.key0)
+
+
+def tuning_report(samples: list[ModSample], played: dict, tables, over: float = 10.0) -> str:
+    """One log line: how many melodic notes play more than `over` and 20 cents off their key,
+    and the sounds with any, worst first ("" when none is over)."""
+    notes = bad = bad20 = 0
+    worst: dict[str, float] = {}
+    for (si, note, key), n in played.items():
+        s = samples[si]
+        if not s.rate:
+            continue
+        c = abs(note_cents(s, note, key, tables))
+        notes += n
+        if c > over:
+            bad += n
+            bad20 += n if c > 20 else 0
+            worst[s.name] = max(worst.get(s.name, 0.0), c)
+    if not bad:
+        return ""
+    return (f"tuning {bad} of {notes} notes over {over:.0f} cents ({bad20} over 20): "
+            + ", ".join(f"{k} {v:.0f}" for k, v in sorted(worst.items(), key=lambda kv: -kv[1])))
 
 
 def doc_key(munt: Munt, program: int) -> int | str:
@@ -1120,13 +1383,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
     ap.add_argument("--cache", type=Path, default=Path("build/cache/mt32samples"))
     ap.add_argument("-j", "--jobs", type=int, default=0,
-                    help="songs built at once (worker processes); default half the CPUs")
+                    help="most songs of this variant built at once; default the slot pool's size (migs.slotpool: CPUs, "
+                         "cut down to what half the RAM holds), shared with the variants building at the same time")
     ap.add_argument("--only", nargs="+", metavar="ID",
                     help="build only these songs (sound ids, e.g. 154 or 9). Every input is still read, so "
                          "default sounds and a shared set come out as in a full build (just testdisk)")
     ap.add_argument("--samples", help="build variant: per-song, shared, or a [modes.<name>] with a `base` "
                                       "(e.g. shared-avg); default ntp.toml's `samples`")
     args = ap.parse_args(argv)
+    sys.stdout.reconfigure(line_buffering=True)        # progress shows as it happens, even into a log file
+    t0 = time.monotonic()
     if missing := [str(p) for p in args.inputs if not p.is_file()]:
         raise SystemExit(f"ntpmod: no MIDI file {', '.join(missing)} (extract the songs first: just extract)")
     game = games.load(args.game)
@@ -1135,6 +1401,7 @@ def main(argv: list[str] | None = None) -> int:
     conf = tomllib.loads(args.config.read_text())
     variant = args.samples or conf["defaults"].get("samples", "per-song")
     mode, cfg = resolve_mode(conf, variant)
+    print(f"ntpmod: {game.id} {variant}: reading {len(args.inputs)} MIDI files", flush=True)
     songs = []
     for p in args.inputs:
         try:
@@ -1144,6 +1411,8 @@ def main(argv: list[str] | None = None) -> int:
     # the songs decide which sounds; mt32sounds.toml (and ntp.toml's [[melodic]]) how
     timbres = read_timbres(game.build_dir / "extracted" / "timbres.toml")
     spec = ntp_spec(sounds.load(args.spec), conf, mode, variant)
+    if cfg.get("doc_volume", "linear") not in ("linear", "measured"):
+        raise SystemExit(f"doc_volume must be \"linear\" or \"measured\", not {cfg['doc_volume']!r}")
     merges = cfg.get("merges", True)
     if merges not in (True, False, "priced"):
         raise SystemExit(f"merges must be true, false or \"priced\", not {merges!r}")
@@ -1154,6 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
                            rhythm_keys=rhythm_keys(game.mt32_init))
     if opts:
         spec = {**spec, "_merge_options": opts}
+    print(f"ntpmod: {len(songs)} songs read, sounds resolved ({time.monotonic() - t0:.0f} s)", flush=True)
     tables = period_tables(args.make_tables)
     munt = Munt(args.smf2wav, args.roms, args.cache, tuple(game.mt32_init),
                 tuple((p, tb.data) for p, tb in sorted(timbres.items())))
@@ -1164,27 +1434,69 @@ def main(argv: list[str] | None = None) -> int:
     reserve = 255 - last_page
     args.out_dir.mkdir(parents=True, exist_ok=True)
     shared, bank = None, {}
+    pool = slotpool.Pool()          # slots shared with every other build on this machine (migs.slotpool)
     if mode == "shared":
-        shared = sample_set(spec, cfg, [(s.notes, s.programs) for s in songs], last_page, tables, munt, log=print)
-        if bad := loop_problems(shared[0], cfg):
+        # planning the shared set is heavy work in this process, outside the worker pool below: it
+        # counts as one build, so it waits for a slot like a song does
+        with pool.acquire():
+            shared = sample_set(spec, cfg, [(s.notes, s.programs) for s in songs], last_page, tables, munt, log=print)
+        if bad := loop_problems(shared.samples, cfg):
             raise SystemExit("shared loops fail the tremolo/buzz check: " + "; ".join(bad))
-        print(f"shared samples ({len(shared[0])}, DOC {ntp_doc_pages(shared[0], last_page)}/256 pages, "
-              f"reserve {reserve}): {loop_summary(shared[0], cfg)}")
+        print(f"shared samples ({len(shared.samples)}, DOC {ntp_doc_pages(shared.samples, last_page)}/256 pages, "
+              f"reserve {reserve}): {loop_summary(shared.samples, cfg)}")
+        print(f"shared rates (Hz): {rate_summary(shared.samples)}")
         bank = _shared_levels(songs, shared, cfg, conf, cc7, args.out_dir, game)
     built = songs
     if args.only:
         built = [s for s in songs if any(_same_id(s.sid, i) for i in args.only)]
         if missing := [i for i in args.only if not any(_same_id(s.sid, i) for s in songs)]:
             raise SystemExit(f"ntpmod: no song {', '.join(missing)} among the inputs")
-    work = [(song, {**cfg, **conf.get("songs", {}).get(song.sid, {}), **bank}, spec, cfg, shared, last_page,
-             tables, munt, cc7, args.out_dir, game) for song in built]
+    work = [SongJob(song, {**cfg, **conf.get("songs", {}).get(song.sid, {}), **bank}, spec, cfg, shared, last_page,
+                    tables, munt, cc7, args.out_dir, game) for song in built]
     # songs are independent once the samples are known (per-song: each makes its own): one worker
-    # each, logs printed in song order
-    cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 2   # 3.13+: honours CPU affinity
-    jobs = min(args.jobs or max(1, cpus // 2), len(work))
-    with ProcessPoolExecutor(jobs) if jobs > 1 else contextlib.nullcontext() as pool:
-        results = pool.map(_build_song, work) if pool else map(_build_song, work)
-        reports, failed = _gather(results)
+    # each, logs printed in song order. How many run at once is decided by the slots (migs.slotpool),
+    # shared with the other variants building at the same time; -j caps this variant's share.
+    jobs = min(args.jobs or pool.size, len(work))
+    print(f"ntpmod: building {len(work)} songs, {jobs} at a time of {pool.size} slots ({time.monotonic() - t0:.0f} s)",
+          flush=True)
+    if jobs > 1:
+        # One song per worker process (max_tasks_per_child=1): a worker that stayed alive after its
+        # song would keep its memory (the slot is released when the song ends, so idle workers aren't
+        # counted), and its peak would be a high-water mark over several songs. The start method is
+        # pinned so that behaves the same everywhere: with the default `fork` (Linux, Python < 3.14)
+        # every worker would start at the first submit, and max_tasks_per_child isn't allowed. A fresh
+        # process costs an import of numpy and scipy; forkserver preloads migs.ntpmod once so that's a fork.
+        ctx = multiprocessing.get_context("spawn" if sys.platform == "darwin" else "forkserver")
+        if ctx.get_start_method() == "forkserver":
+            ctx.set_forkserver_preload(["migs.ntpmod"])
+
+        def progress(n, i, f):                                     # in finishing order; the songs'
+            sid, _, _, err = f.result()                            # logs are printed below, in song order
+            print(f"ntpmod: [{n}/{len(work)}] {game.prefix}{sid} {'FAILED' if err else 'built'} "
+                  f"({time.monotonic() - t0:.0f} s)", flush=True)
+
+        # Slowest song first, by the seconds each took last time (build/cache/songtimes/<game>-<variant>.json):
+        # with the long songs started last, one of them runs alone at the end. Only the order of
+        # starting changes; the MODs and the logs (in song order) are the same.
+        times_file = slotpool.COSTS_DIR / f"{game.id}-{variant}.json"
+        keys = [str(w.song.sid) for w in work]
+        took: dict[int, float] = {}
+        with ProcessPoolExecutor(jobs, mp_context=ctx, max_tasks_per_child=1) as executor:
+            futures = slotpool.run_jobs(_build_song, work, pool, executor, width=jobs, on_done=progress,
+                                        order=slotpool.longest_first(keys, slotpool.read_costs(times_file)),
+                                        seconds=took)
+            results = [f.result() for f in futures]
+        slotpool.write_costs(times_file, {keys[i]: t for i, t in took.items()
+                                          if results[i][3] is None})     # a failed song's time says nothing
+    else:
+        # in this process: still one slot per song, or three variants at -j 1 would build three at once
+        def one(w):
+            with pool.acquire():
+                return _build_song(w)
+        results = [one(w) for w in work]
+    if pool.waited_for_memory:
+        print(f"ntpmod: held back {pool.waited_for_memory} times by low free memory")
+    reports, failed = _gather(results)
     _print_reports(reports, game.prefix)
     for sid, why in failed:
         print(f"FAILED {game.prefix}{sid}: {why} (no MOD; its log is above)")
