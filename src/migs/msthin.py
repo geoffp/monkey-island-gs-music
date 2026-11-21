@@ -4,21 +4,35 @@
 MIDI Synth has 7 voices and frees one only when both its envelopes reach zero (ERS p.16);
 past that it steals the "least noticeable" voice, which in MI1 is often a held bass or lead
 note (docs/iigs-midisynth.md "Voice pressure"). This replays the sequence against the bank's
-envelopes (midisynth_voices) and, whenever a note-on would need an eighth voice, frees one
-itself, choosing what is cheapest to lose:
+envelopes (as midisynth_voices does) and frees voices itself, with the NTP build's rules
+(docs/ninjatrackerplus.md "Track allocation"):
 
-- end a sounding note early: its note-off moves to the latest tick whose release is over
-  by the new note-on (a note in its release tail loses only the end of its held part);
-- or drop a note entirely (the new one, or one whose cut would leave nothing).
+1. **One note per key,** as on the MT-32: striking a key that is still sounding ends the old
+   note there (a key struck twice at one tick plays once).
+2. **When a note-on would need an eighth voice, a releasing note gives way** (its note-off
+   has passed and its release is still sounding). Its note-off moves earlier, just enough
+   for the release to be over by the new note-on: the same as NTP cutting a release, which
+   MIDI Synth can't do itself. In NTP's order: a release already silent, then one from a
+   part with more than `PROTECT` notes sounding (a chord loses one voice of many; a bass line
+   or a solo keeps its tail), then the quietest, then the one nearest its end.
+3. **Nothing releasing: the new note is dropped,** unless it belongs to a small part (its
+   slot has at most `PROTECT` notes sounding, itself included) or is a drum. Then a held note
+   of another part ends early instead, never a line's or a drum's: one from a part of more
+   than `PROTECT` notes first, a part's only note (often the tune) last; within that an inner
+   chord note before its bottom, its bottom before its top; then the quietest. NTP has 15-odd
+   tracks and rarely gets here; MIDI Synth's 7 voices often fill with parts of one or two
+   notes (MI160: a 2-note organ chord, Marimba, Panpipes, Xylophone and two drum hits), and
+   without this the bass is dropped there.
 
-The cost of a choice is the held time it removes (capped at 2 s; a dropped note at least
-0.3 s, a drum hit 0.5 s, since a lost onset is what is heard) x velocity x a weight for the
-note's role. Roles: a slot whose notes nearly all start alone is a `line` (bass lines,
-solos: at least `LINE_SHARE` of its notes, ignoring a previous note that ends within
-`LEGATO_S`, as MI1's bass lines overlap by a few ticks); kit slots are `drum`; in a slot that plays chords the highest held note is `top`
-(often the tune), the lowest `bottom`, the rest `inner`. So chords lose inner voices first,
-and bass and lead lines keep theirs. Notes struck again on a key that is still sounding are
-never cut (MIDI Synth pairs their note-offs by key; a moved one could end the wrong note).
+Drum hits: with `drum_seconds` each hit lasts as long as its own sample, for a kit that stops
+at note-off (msbank.sharp_kits); a kit's envelope otherwise holds every hit as long as its
+longest sample, and a fading hit can't be shortened. A hit ends the same drum's previous one.
+
+Before all that, a line's new note ends the line's previous note if it is still held: a bass
+line plays one note at a time, and MI1's overlap by a few ticks.
+
+Roles in the report: `line` (a slot whose notes nearly all start alone: bass lines, solos),
+`drum` (kit slots), and in a chord part `top`, `bottom` or `inner`.
 """
 
 from __future__ import annotations
@@ -27,15 +41,42 @@ import math
 from dataclasses import dataclass, field
 
 from .midisynth import ENVELOPE_SIZE, Bank, SeqItem, Sequence
-from .midisynth_voices import GEN2_ENVELOPE, VOICES, envelope_end
+from .midisynth_voices import FULL_SCALE, GEN2_ENVELOPE, VOICES, _ramp, envelope_end
 
-WEIGHTS = {"line": 8.0, "drum": 6.0, "top": 4.0, "bottom": 2.0, "inner": 1.0}
-MAX_LOSS_S = 2.0            # a longer note counts as 2 s held
-DROP_MIN_S = 0.3            # a dropped note costs at least this much held time (its onset is heard)...
-DRUM_DROP_S = 0.5           # ...and a drum hit this much (it's gated short, but the hit is the sound)
-LINE_SHARE = 0.85          # a slot is a line when this share of its notes start alone...
+PROTECT = 2                 # NTP's steal_protect: parts of this many notes or fewer are spared
+SILENT = 2                  # an envelope level (of 127, x velocity) this low counts as silent
+LINE_SHARE = 0.85           # (report) a slot is a line when this share of its notes start alone...
 LEGATO_S = 0.06             # ...not counting a note that ends within this of the next one's start
 MARGIN_S = 0.01             # free a voice this long before the note-on (MIDI Synth ticks 5 ms)
+
+
+def envelope_level(e: bytes, held: float, at: float) -> float:
+    """Level (0-127) of a 16-byte EnvelopeRec `at` s after note-on, for a note held `held` s
+    (the ramps of midisynth_voices.envelope_end)."""
+    held_segments = [(e[0], e[1]), (e[2], e[3]), (e[4], e[5]), (e[6], e[7])]
+    t, lvl = 0.0, 0.0
+    for target, rate in held_segments:
+        dur = _ramp(rate, abs(target - lvl))
+        stop = min(held, at)
+        if t + dur >= stop:
+            lvl = lvl + (target - lvl) * ((stop - t) / dur if dur else 1)
+            if at <= held:
+                return lvl
+            break
+        t, lvl = t + dur, float(target)
+        if lvl == 0:
+            return 0.0
+    if at <= held:
+        return lvl                                  # holding at sustain
+    t = held
+    for target, rate in [(e[8], e[9]), (e[10], e[11]), (0, e[12])]:
+        if lvl <= target:
+            continue
+        dur = _ramp(rate, lvl - target)
+        if t + dur >= at:
+            return lvl - (lvl - target) * ((at - t) / dur if dur else 1)
+        t, lvl = t + dur, float(target)
+    return 0.0
 
 
 @dataclass
@@ -48,7 +89,6 @@ class _Note:
     on_i: int               # item indices
     off_i: int | None
     role: str = ""
-    cuttable: bool = True
     dropped: bool = False
     new_off: int | None = None      # set when the note is ended early
 
@@ -56,19 +96,22 @@ class _Note:
 @dataclass
 class ThinReport:
     notes: int = 0
+    restruck: int = 0                                           # notes ended by their key struck again
     dropped: dict[str, int] = field(default_factory=dict)       # role -> notes dropped
-    cut: dict[str, int] = field(default_factory=dict)           # role -> notes ended early
-    cut_seconds: float = 0.0                                    # held time removed by cuts
+    released: dict[str, int] = field(default_factory=dict)      # role -> releases cut short
+    held_cut: dict[str, int] = field(default_factory=dict)      # role -> held notes ended early
+    cut_seconds: float = 0.0                                    # held time removed (both kinds)
 
     def line(self) -> str:
         fmt = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda kv: -kv[1])) or "none"
-        return (f"{self.notes} notes; dropped {sum(self.dropped.values())} ({fmt(self.dropped)}); "
-                f"ended early {sum(self.cut.values())} ({fmt(self.cut)}, {self.cut_seconds:.1f} s)")
+        n = lambda d: sum(d.values())
+        return (f"{self.notes} notes; re-struck {self.restruck}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
+                f"releases cut {n(self.released)} ({fmt(self.released)}); "
+                f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
 
 
 def _notes(seq: Sequence) -> list[_Note]:
-    """Note-ons paired with note-offs (oldest sounding note of the slot and key first, as
-    midisynth_voices.spans)."""
+    """Note-ons paired with note-offs, first in first out per slot and key."""
     sounding: dict[tuple[int, int], list[_Note]] = {}
     out: list[_Note] = []
     for i, it in enumerate(seq.items):
@@ -78,10 +121,6 @@ def _notes(seq: Sequence) -> list[_Note]:
         k = (slot, it.data[0])
         if kind == 0x90 and it.data[1] > 0:
             n = _Note(slot, it.data[0], it.data[1], it.time, None, i, None)
-            if sounding.get(k):                 # re-struck while sounding: neither may be cut
-                n.cuttable = False
-                for o in sounding[k]:
-                    o.cuttable = False
             sounding.setdefault(k, []).append(n)
             out.append(n)
         elif sounding.get(k):
@@ -90,12 +129,42 @@ def _notes(seq: Sequence) -> list[_Note]:
     return out
 
 
+def _drum_lengths(notes: list[_Note], kit_slots: set[int], drum_seconds: dict, tick_s: float) -> None:
+    """Each drum hit lasts as long as its own sample (`drum_seconds`, (slot, key) -> s), not
+    the 50 ms gate mid2seq gives it: with a kit that stops at note-off (msbank.sharp_kits),
+    its voice is then free when its sound is over."""
+    for n in notes:
+        sec = drum_seconds.get((n.slot, n.key)) if n.slot in kit_slots else None
+        if sec is not None:
+            n.new_off = n.on + max(1, math.ceil(sec / tick_s))
+
+
+def _one_per_key(notes: list[_Note], end: int, rep: ThinReport) -> None:
+    """Rule 1: a re-struck key ends its sounding note at the new onset; a second strike at
+    the same tick is dropped. (Each note keeps the note-off it was paired with, moved: the old
+    note's to the new onset, so neither ends the other.)"""
+    last: dict[tuple[int, int], _Note] = {}
+    for n in sorted(notes, key=lambda n: n.on):
+        k = (n.slot, n.key)
+        o = last.get(k)
+        o_off = o.new_off if o is not None and o.new_off is not None else o.off if o is not None else None
+        if o is not None and not o.dropped and n.on < (o_off if o_off is not None else end):
+            if n.on == o.on:
+                n.dropped = True
+                rep.dropped["restruck"] = rep.dropped.get("restruck", 0) + 1
+                continue
+            o.new_off = n.on
+            rep.restruck += 1
+        last[k] = n
+
+
 def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> None:
-    off = lambda n: n.off if n.off is not None else end
+    off = lambda n: n.new_off if n.new_off is not None else n.off if n.off is not None else end
     legato = LEGATO_S / tick_s
     by_slot: dict[int, list[_Note]] = {}
     for n in notes:
-        by_slot.setdefault(n.slot, []).append(n)
+        if not n.dropped:
+            by_slot.setdefault(n.slot, []).append(n)
     for slot, ns in by_slot.items():
         if slot in kit_slots:
             for n in ns:
@@ -108,27 +177,35 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
             continue
         for n in ns:
             keys = [m.key for m in ns if m.on <= n.on < off(m)]
-            n.role = ("top" if len(keys) == 1 or n.key == max(keys)     # a lone note in a chord part: its top
+            n.role = ("top" if len(keys) == 1 or n.key == max(keys)
                       else "bottom" if n.key == min(keys) else "inner")
 
 
 def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = frozenset(),
-         voices: int = VOICES) -> tuple[Sequence, ThinReport]:
-    """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes."""
+         voices: int = VOICES, drum_seconds: dict | None = None) -> tuple[Sequence, ThinReport]:
+    """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
+    With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`)."""
     tick_s = 30 / (96 * seq.tempo)
     end = seq.items[-1].time if seq.items else 0
     notes = _notes(seq)
-    _roles(notes, set(kit_slots), end, tick_s)
     rep = ThinReport(notes=len(notes))
+    if drum_seconds:
+        _drum_lengths(notes, set(kit_slots), drum_seconds, tick_s)
+    _one_per_key(notes, end, rep)
+    _roles(notes, set(kit_slots), end, tick_s)
+    kits = set(kit_slots)
+
+    envs = lambda n: (bank.instruments[n.slot].raw[:ENVELOPE_SIZE],
+                      bank.instruments[n.slot].raw[GEN2_ENVELOPE:GEN2_ENVELOPE + ENVELOPE_SIZE])
+    cur_off = lambda n: n.new_off if n.new_off is not None else (n.off if n.off is not None else end)
 
     def env_free(n: _Note, off: int) -> float:
-        raw = bank.instruments[n.slot].raw
         held = (off - n.on) * tick_s
-        return n.on * tick_s + max(envelope_end(raw[:ENVELOPE_SIZE], held),
-                                   envelope_end(raw[GEN2_ENVELOPE:GEN2_ENVELOPE + ENVELOPE_SIZE], held))
+        return n.on * tick_s + max(envelope_end(e, held) for e in envs(n))
 
-    cur_off = lambda n: n.new_off if n.new_off is not None else (n.off if n.off is not None else end)
-    free_t: dict[int, float] = {id(n): env_free(n, cur_off(n)) for n in notes}
+    def level(n: _Note, t: float) -> float:
+        held, at = (cur_off(n) - n.on) * tick_s, t - n.on * tick_s
+        return max(envelope_level(e, held, at) for e in envs(n)) * n.vel / FULL_SCALE
 
     def latest_off(n: _Note, by: float) -> int | None:
         """The latest note-off tick (from its start to its current note-off) that frees n's
@@ -141,58 +218,72 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
             lo, hi = (mid, hi) if env_free(n, mid) <= by else (lo, mid - 1)
         return lo
 
-    weight = lambda n: WEIGHTS[n.role] * n.vel / 127
-    held_s = lambda n, frm: min(max(cur_off(n) - frm, 0) * tick_s, MAX_LOSS_S)
-    drop_s = lambda n: DRUM_DROP_S if n.role == "drum" else max(held_s(n, n.on), DROP_MIN_S)
-    order = sorted(notes, key=lambda n: (n.on, -WEIGHTS[n.role], -n.vel))
+    def end_early(a: _Note, x: int, kind: dict[str, int]) -> None:
+        if x <= a.on:                   # nothing left (a note-off can't precede its note-on)
+            drop(a)
+            return
+        rep.cut_seconds += (cur_off(a) - x) * tick_s
+        kind[a.role] = kind.get(a.role, 0) + 1
+        a.new_off = x
+        free_t[id(a)] = env_free(a, x)
+
+    def drop(a: _Note) -> None:
+        a.dropped = True
+        rep.dropped[a.role] = rep.dropped.get(a.role, 0) + 1
+
+    free_t: dict[int, float] = {id(n): env_free(n, cur_off(n)) for n in notes if not n.dropped}
     active: list[_Note] = []
-    for n in order:
+    first = {"line": 0, "drum": 1, "top": 2, "bottom": 3, "inner": 4}     # at one tick, the bass and tune first
+    for n in sorted((n for n in notes if not n.dropped), key=lambda n: (n.on, first[n.role])):
         t = n.on * tick_s
-        active = [a for a in active if free_t[id(a)] > t]
+        active = [a for a in active if not a.dropped and free_t[id(a)] > t]
+        part = lambda a: sum(1 for b in active if b.slot == a.slot)
         while len(active) >= voices:
-            options: list[tuple[float, int, _Note, int | None]] = [(weight(n) * drop_s(n), 0, n, None)]
-            for a in active:
-                if not a.cuttable:
-                    continue
-                x = latest_off(a, t - MARGIN_S)
-                if x is None:
-                    continue
-                if x <= a.on:                   # nothing left: drop it
-                    options.append((weight(a) * drop_s(a), 1, a, None))
-                else:
-                    options.append((weight(a) * held_s(a, x), 1, a, x))
-            _, _, victim, x = min(options, key=lambda o: (o[0], o[1]))
-            if x is None:
-                victim.dropped = True
-                rep.dropped[victim.role] = rep.dropped.get(victim.role, 0) + 1
-                if victim is n:
-                    break
-                active.remove(victim)
-            else:
-                rep.cut_seconds += (cur_off(victim) - x) * tick_s
-                if victim.new_off is None:
-                    rep.cut[victim.role] = rep.cut.get(victim.role, 0) + 1
-                victim.new_off = x
-                free_t[id(victim)] = env_free(victim, x)
-                active.remove(victim)
+            # a line plays one note at a time: its previous note, still held (legato), ends here
+            prev = [(a, x) for a in active if n.role == "line" and a.slot == n.slot
+                    for x in [latest_off(a, t - MARGIN_S)] if x is not None and x > a.on]
+            if prev:
+                a, x = max(prev, key=lambda ax: ax[1])
+                end_early(a, x, rep.released)
+                active.remove(a)
+                continue
+            # rule 2: a release gives way (note-off passed, release still sounding)
+            rel = [(a, x) for a in active if cur_off(a) <= n.on
+                   for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+            if rel:
+                a, x = min(rel, key=lambda ax: (level(ax[0], t) > SILENT, part(ax[0]) <= PROTECT,
+                                                level(ax[0], t), free_t[id(ax[0])], cur_off(ax[0])))
+                end_early(a, x, rep.released)
+                active.remove(a)
+                continue
+            # rule 3: nothing releasing
+            small = n.slot in kits or part(n) + 1 <= PROTECT
+            held = [(a, x) for a in active if small and a.slot not in kits and a.role != "line"
+                    for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+            if not held:
+                drop(n)
+                break
+            rank = {"inner": 0, "bottom": 1, "top": 2}
+            a, x = min(held, key=lambda ax: (part(ax[0]) <= PROTECT, part(ax[0]) == 1, rank[ax[0].role],
+                                             level(ax[0], t), -ax[0].on))
+            end_early(a, x, rep.held_cut)
+            active.remove(a)
         if not n.dropped:
             active.append(n)
 
     drop_i = {i for n in notes if n.dropped for i in (n.on_i, n.off_i) if i is not None}
     moved = {n.off_i: n for n in notes if not n.dropped and n.new_off is not None and n.off_i is not None}
-    items: list[tuple[int, int, int, SeqItem]] = []
+    items: list[tuple[int, int, float, SeqItem]] = []
     for i, it in enumerate(seq.items):
         if i in drop_i:
             continue
-        if i in moved:
+        if i in moved:              # note-offs go before anything else at their tick
             items.append((moved[i].new_off, 0, i, SeqItem(it.track, moved[i].new_off, it.status, it.data)))
         else:
-            items.append((it.time, 1, i, it))
-    track_of = {n.on_i: seq.items[n.on_i].track for n in notes}
-    for n in notes:                             # notes never released that were ended early
+            items.append((it.time, 0 if it.status & 0xF0 == 0x80 else 1, i, it))
+    for n in notes:                 # notes never released that now end
         if not n.dropped and n.new_off is not None and n.off_i is None:
-            items.append((n.new_off, 0, math.inf, SeqItem(track_of[n.on_i], n.new_off, 0x80 | n.slot,
+            items.append((n.new_off, 0, math.inf, SeqItem(seq.items[n.on_i].track, n.new_off, 0x80 | n.slot,
                                                            bytes([n.key, 0x40]))))
     items.sort(key=lambda e: e[:3])
-    out = Sequence(**{**seq.__dict__, "items": [e[3] for e in items]})
-    return out, rep
+    return Sequence(**{**seq.__dict__, "items": [e[3] for e in items]}), rep

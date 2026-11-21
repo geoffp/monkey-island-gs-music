@@ -58,7 +58,7 @@ def test_a_release_tail_is_shortened_rather_than_a_note_dropped():
     items += [on(480 + 19, 72, slot=1), off(960, 72, slot=1)]
     s, rep = thin(seq(items), bank(SLOW, QUICK))
     assert 72 in keys_kept(s) and not rep.dropped
-    assert sum(rep.cut.values()) == 1
+    assert sum(rep.released.values()) == 1 and not rep.held_cut
     assert report(s, bank(SLOW, QUICK)).peak <= 7
 
 
@@ -66,7 +66,7 @@ def test_under_the_limit_nothing_changes():
     items = [x for k in (60, 64, 67) for x in (on(0, k), off(960, k))]
     s0 = seq(items)
     s, rep = thin(s0, bank())
-    assert s.items == s0.items and not rep.dropped and not rep.cut
+    assert s.items == s0.items and not rep.dropped and not rep.released and not rep.held_cut
 
 
 def test_a_note_never_released_gets_a_note_off_when_ended_early():
@@ -85,3 +85,90 @@ def test_a_bass_line_with_legato_overlaps_is_still_a_line():
     assert keys_kept(s, 1) == [36, 38, 40, 41]
     assert "line" not in rep.dropped
     assert report(s, bank()).peak <= 7
+
+
+def test_a_held_bass_note_is_never_cut_for_a_chord_note():
+    # bass held throughout; 6 chord notes held; a 7th and 8th chord note arrive later
+    items = [on(0, 36, slot=1), off(1920, 36, slot=1)]
+    items += [x for k in (55, 59, 62, 64, 67, 71) for x in (on(0, k), off(1920, k))]
+    items += [on(480, 74), off(1920, 74)]
+    s, rep = thin(seq(items), bank())
+    assert keys_kept(s, 1) == [36]
+    assert not any(i.status == 0x81 and i.time < 1920 for i in s.items)     # the bass ends where it did
+    assert rep.dropped == {"top": 1} or sum(rep.dropped.values()) == 1
+
+
+def test_a_release_from_a_chord_gives_way_before_a_bass_release():
+    # two parts in their release tails: a bass note (1 note) and a 6-note chord; one new note
+    slow = bank(SLOW, SLOW, QUICK)
+    items = [on(0, 36, slot=1), off(480, 36, slot=1)]
+    items += [x for k in (55, 59, 62, 64, 67, 71) for x in (on(0, k), off(480, k))]
+    items += [on(480 + 19, 84, slot=2), off(960, 84, slot=2)]
+    s, rep = thin(seq(items), slow)
+    bass_off = [i.time for i in s.items if i.status == 0x81]
+    assert bass_off == [480]                                       # the bass keeps its tail
+    assert rep.released and set(rep.released) != {"line"}
+    assert report(s, slow).peak <= 7
+
+
+def test_a_restruck_key_ends_the_sounding_note():
+    items = [on(0, 60), on(96, 60), off(192, 60), off(288, 60)]
+    s, rep = thin(seq(items), bank())
+    assert rep.restruck == 1
+    ev = [(i.time, i.status & 0xF0) for i in s.items]
+    assert ev == [(0, 0x90), (96, 0x80), (96, 0x90), (288, 0x80)]
+
+
+def test_a_bass_note_takes_a_voice_from_two_note_parts_but_not_from_a_lone_tune_note():
+    # 6 voices held by three 2-note parts (slots 2-4), a lone tune note (slot 5); the bass enters
+    items = [x for sl in (2, 3, 4) for k in (60, 64) for x in (on(0, k + sl, slot=sl), off(1920, k + sl, slot=sl))]
+    items += [on(0, 84, slot=5), off(1920, 84, slot=5), on(480, 36, slot=1), off(1920, 36, slot=1)]
+    s, rep = thin(seq(items), bank())
+    assert keys_kept(s, 1) == [36] and keys_kept(s, 5) == [84]
+    assert not any(i.status == 0x85 and i.time < 1920 for i in s.items)     # the tune note isn't cut
+    assert sum(rep.held_cut.values()) == 1 and "line" not in rep.dropped
+    assert report(s, bank()).peak <= 7
+
+
+def test_a_line_ends_its_own_held_note_for_its_next_one():
+    # 6 held chord-part voices plus a bass note held past the next bass note's onset
+    items = [x for sl in (2, 3, 4) for k in (60, 64) for x in (on(0, k + sl, slot=sl), off(1920, k + sl, slot=sl))]
+    items += [on(0, 36, slot=1), off(485, 36, slot=1), on(480, 38, slot=1), off(960, 38, slot=1)]
+    s, rep = thin(seq(items), bank())
+    assert keys_kept(s, 1) == [36, 38] and not rep.held_cut and not rep.dropped
+    assert [i.time for i in s.items if i.status == 0x81][0] <= 480
+
+
+def test_drum_hits_last_their_own_samples_on_a_kit_that_stops_at_note_off():
+    kit = Instrument.build("K", (envelope(sustain=0, decay3_rate=16, release1=(0, 31), release2=(0, 31),
+                                          release3_rate=31), WL))         # decays over 0.43 s, stops at note-off
+    b = bank(kit)
+    items = [x for i in range(8) for x in (on(i * 10, 42), off(i * 10 + 9, 42))]    # 8 hats, 52 ms apart
+    items += [x for i in range(8) for x in (on(i * 10, 36 + i, slot=1), off(960, 36 + i, slot=1))]
+    s, rep = thin(seq(items), b, kit_slots={0}, drum_seconds={(0, 42): 0.03})
+    offs = sorted(i.time - j.time for i, j in zip([x for x in s.items if x.status == 0x80],
+                                                   [x for x in s.items if x.status == 0x90]))
+    assert offs and max(offs) == 6                                  # 0.03 s = 6 ticks at tempo 60
+    assert report(s, b).peak <= 7
+
+
+def test_every_thinned_note_off_follows_its_note_on():
+    # dense random texture with re-strikes and slow releases: the output must pair cleanly
+    import random
+    rnd = random.Random(1)
+    items = []
+    for i in range(400):
+        t, sl, k = rnd.randrange(0, 4000), rnd.randrange(0, 4), rnd.randrange(55, 62)
+        items += [on(t, k, slot=sl), off(t + rnd.randrange(1, 60), k, slot=sl)]
+    b = bank(SLOW, QUICK, SLOW, QUICK)
+    s, _ = thin(seq(items), b)
+    sounding = {}
+    for it in s.items:
+        k = (it.status & 15, it.data[0])
+        if it.status & 0xF0 == 0x90:
+            assert not sounding.get(k), "two notes on one key"
+            sounding[k] = True
+        else:
+            assert sounding.get(k), "note-off with nothing sounding"
+            sounding[k] = False
+    assert report(s, b).peak <= 7

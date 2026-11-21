@@ -29,7 +29,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, mt32, mt32rom, msthin, sounds
+from . import games, mt32, mt32rom, msstereo, msthin, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -37,7 +37,7 @@ from .midisynth import INSTRUMENT_SIZE, INSTRUMENTS, Bank, Instrument, WaveBank,
 from .mt32bank import (FIRST_PAGE, GEN2_OFF, OSC_FREE, OSC_SWAP, Drum, Melodic, _volume, kit_instrument,
                        sample_drum, sample_melodic)
 from .munt import SR, render
-from .ntpsong import read_notes
+from .ntpsong import program_of, read_notes
 
 KIT_SLOTS = (0, 9)
 PAD_S = 2.5                 # a part render is padded to hold + this
@@ -200,10 +200,66 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
             + ", ".join(f"gen {i + 1} partials {p.mask:04b} ({p.s.loudness:.3f})" for i, p in enumerate(melodic[m["slot"]])))
     for slot, zones in kits.items():
         insts[slot], _, _ = kit_instrument(slot, zones, pages, lambda z: _volume(z.loudness, loudest), silence, drums)
+    drum_seconds = {tuple(drums[c]): z.seconds for z in drum_list for c in z.offsets if c in drums}
     log(f"    DOC RAM: {used} pages of {256 - FIRST_PAGE - reserve}")
     bank = Bank(f"{spec['bank']}.WAV", INSTRUMENTS, insts)
     wb = WaveBank({pages[w.name]: (w.name[:15], w.size_code) for w in waves}, ram_image(waves, pages))
-    return bank, wb, programs, drums
+    return bank, wb, programs, drums, drum_seconds
+
+
+def sharp_kits(bank: Bank, slots=KIT_SLOTS) -> None:
+    """Kits whose note-off ends the sound at once (release rates 31): a kit's single envelope
+    decays over its longest sample, so with its usual release every hit held its voice that
+    long. msthin then ends each hit when its own sample does."""
+    for slot in slots:
+        raw = bytearray(bank.instruments[slot].raw)
+        if any(raw):
+            raw[9] = raw[11] = raw[12] = 31               # Release1/2 rates, Release3 rate
+            bank.instruments[slot] = Instrument(bank.instruments[slot].name, bytes(raw))
+
+
+def channel_pans(mf: mido.MidiFile) -> dict[int, int]:
+    """Each channel's pan (CC10, MT-32 sense): its first CC10, else the MT-32 power-on pan of
+    its part (channels 2-9), else centre. MI1 never moves a channel's pan."""
+    pans: dict[int, int] = {}
+    for tr in mf.tracks:
+        for m in tr:
+            if m.type == "control_change" and m.control == 10:
+                pans.setdefault(m.channel, m.value)
+    return {ch: pans.get(ch, mt32.default_pan(ch) if 1 <= ch <= 8 else 64) for ch in range(16)}
+
+
+def stereo_bank(bank: Bank, notes: list, chan_prog: dict, programs: dict[int, int],
+                drums: dict[int, list[int]], pans: dict[int, int], ctrl: mt32rom.ControlRom) -> dict[int, list[float]]:
+    """Place every instrument of `bank` as the MT-32 pans it (msstereo.py): a melodic slot at
+    its channels' pan (weighted by notes), a kit zone at its rhythm keys' (weighted by hits).
+    Returns slot -> left shares (one per zone for kits), for the log."""
+    weights: dict[int, list[float]] = {}
+    kit_hits: dict[int, dict[int, list[float]]] = {}
+    for n in notes:
+        if n.channel == mt32.RHYTHM_CHANNEL:
+            hit = drums.get(n.key)
+            if hit and 24 <= n.key <= 108:
+                slot, key = hit
+                kit_hits.setdefault(slot, {}).setdefault(key, []).append(msstereo.left_share(ctrl.rhythm_key(n.key)[2]))
+            continue
+        slot = programs.get(program_of(n, chan_prog))
+        if slot is not None:
+            weights.setdefault(slot, []).append(msstereo.cc10_left(pans[n.channel]))
+    out: dict[int, list[float]] = {}
+    for slot, ls in weights.items():
+        out[slot] = [sum(ls) / len(ls)]
+        bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0])
+    for slot, by_key in kit_hits.items():
+        inst = bank.instruments[slot]
+        shares, lo = [], 0
+        for wl in inst.gen1_wavelists()[:len(msstereo._used(inst.raw, 0))]:
+            ls = [l for k, v in by_key.items() if lo <= k <= wl.top_key for l in v]
+            shares.append(sum(ls) / len(ls) if ls else 0.5)
+            lo = wl.top_key + 1
+        out[slot] = shares
+        bank.instruments[slot] = msstereo.place(inst, shares)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -214,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--design", choices=DESIGNS, default="single")
     ap.add_argument("--thin", action="store_true",
                     help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
+    ap.add_argument("--stereo", action="store_true",
+                    help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -229,14 +287,20 @@ def main(argv: list[str] | None = None) -> int:
         notes, chan_prog = read_notes(path)[:2]
         spec = song_spec(shared, notes, chan_prog, name)
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design})")
-        bank, wb, programs, drums = build(spec, args.design, ctrl, args.smf2wav, args.roms, args.cache)
+        bank, wb, programs, drums, drum_seconds = build(spec, args.design, ctrl, args.smf2wav, args.roms, args.cache)
+        if args.thin:
+            sharp_kits(bank)
+        if args.stereo:
+            placed = stereo_bank(bank, notes, chan_prog, programs, drums, channel_pans(mido.MidiFile(path)), ctrl)
+            print("    stereo (left share): " + ", ".join(
+                f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
         (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
         (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         first = min(programs.values(), default=1)
         bmap = BankMap(name, f"{name}.BNK", KIT_SLOTS[0], first, programs, drums, f"{name}.WAV")
         seq, rep = convert(mido.MidiFile(path), bmap, {}, bank, title=game.song_title(sid))
         if args.thin:
-            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS))
+            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds)
             print(f"    thinned to 7 voices: {trep.line()}")
             rep.warnings = [w for w in rep.warnings if "will steal voices" not in w]
         (args.out_dir / game.song_file(sid, "SEQ")).write_bytes(seq.to_bytes())

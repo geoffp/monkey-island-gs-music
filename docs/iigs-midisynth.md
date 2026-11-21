@@ -372,25 +372,31 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
   - Not yet heard: PAIRS against BEST on Sax 1 and BottleBlow (MI163 has both; MI162 has the most BottleBlow).
 
 ## Thinning to 7 voices (`thin = true`, profile `best-thin`, 2026-11-20)
-`src/migs/msthin.py` plans the voices offline, so MIDI Synth never has to steal.
-- **How it works:** it replays each sequence against its bank's envelopes, with the same model as `midisynth_voices`. When a note-on would need an eighth voice, it frees one itself, whichever is cheapest to lose:
-  - end a sounding note early: its note-off moves to the latest tick whose release is over by then;
-  - or drop a note: the new one, or one with nothing left to keep.
-- **Cost of a choice:** held time removed (at most 2 s) × velocity × role weight. A dropped note costs at least 0.3 s of held time, and a drum hit 0.5 s, because the lost onset is what you hear.
-- **Roles and weights:**
-
-  | role | weight | which notes |
-  |---|---|---|
-  | `line` | 8 | a slot where at least 85% of notes start alone (ignoring overlaps under 60 ms: MI1's bass lines overlap by a few ticks); bass lines, solos |
-  | `drum` | 6 | kit slots |
-  | `top` | 4 | a chord part's highest held note |
-  | `bottom` | 2 | a chord part's lowest held note |
-  | `inner` | 1 | the other notes of a chord part |
-- **Notes struck again** on a key that's still sounding are never cut, since MIDI Synth pairs their note-offs by key.
-- **MI1, estimated:** every song stays within 7 voices. Before thinning, 0–35% of each song's length was over the limit (MI160 35%, peak 19). Notes dropped: 0–5% in most songs; MI160 drops 416 of 2727 (mostly inner and bottom chord notes), and MI162 173 of 1164, including 59 drum hits.
-  - MI162's rhythm part alone reaches 7 notes at once, and Kit B's voices fade over about 0.3 s. A kit's fall rate is set by its longest sample, so short hits hold their voices that long too.
-- **Status:** a trial, `Best.Thin` beside `Best`. Not heard yet, and not checked on the DOC; only the estimator says it never steals.
+`src/migs/msthin.py` plans the voices offline, so MIDI Synth never has to steal. It replays each sequence against its bank's envelopes, with the same model as `midisynth_voices`.
+- **First version (2026-11-20), replaced the same day:** it chose by cost (held time removed × velocity × role weight). Heard (the user): "the bass still gets interrupted pretty often". The build logs showed why: it ended held bass notes whenever that looked cheap (MI162: all 99 of its early endings were lines).
+- **Rules now (NTP's, docs/ninjatrackerplus.md "Track allocation"):**
+  1. **One note per key,** as on the MT-32: striking a key that's still sounding ends the old note. MI1 sends 0–51 such strikes per song. A drum hit ends the same drum's previous hit.
+  2. **A line's next note ends its own previous note** if that's still held. Bass lines overlap by a few ticks.
+  3. **A release gives way** when a note needs an eighth voice. Its note-off moves earlier, just far enough for the release to be over in time. That's NTP's steal of a release, which MIDI Synth can't do itself. NTP's order: a release already silent, then one from a part with more than 2 notes sounding (`steal_protect`), then the quietest, then the one nearest its end.
+  4. **Nothing releasing: the new note is dropped,** unless it belongs to a part of at most 2 sounding notes, or is a drum. Then a held note of another part ends early instead, never a line's or a drum's. Taken first: a part of more than 2 notes, then a 2-note part, then a part's only note (often the tune) last; within a part, inner before bottom before top; then the quietest. NTP rarely gets this far, with its 15-odd tracks. With 7 voices, MI160 often fills them with parts of one or two notes: a 2-note organ chord, Marimba, Panpipes, Xylophone and two drum hits. Its bass was dropped 62 times until this rule took from 2-note parts too.
+- **Drum hits last their own samples** (`msbank.sharp_kits` + `drum_seconds`). A kit has one envelope, which decays over its longest sample at the same rate as its release. So every hit held its voice that long, and a note-off couldn't shorten it. With thinning, kits stop at note-off (release rates 31), and each hit's note-off falls where its own zone's sample ends.
+- **Line** = a slot where at least 85% of notes start alone, ignoring overlaps under 60 ms. Without that allowance MI162's bass counted as alone at only 36% of its notes, not 96%.
+- **MI1, estimated (2026-11-21):** every song stays within 7 voices. Before thinning, 0–35% of each song's length was over the limit. Notes dropped: 0–5% in most songs. MI160 drops 308 of 2727, mostly inner (175) and bottom (88) chord notes, plus 19 bass notes. MI162 drops 210 of 1164, including 92 drum hits; its rhythm part alone reaches 7 notes at once.
+- **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet, and it isn't checked on the DOC; only the estimator says it never steals.
 - **Cost on the IIgs:** fewer notes for MIDI Synth to play, so no extra CPU.
+
+## Stereo (`stereo = true`, profile `best-stereo`, 2026-11-20)
+`src/migs/msstereo.py`, at the user's request ("reproduce some of the stereo imaging from the MT-32").
+- **The MT-32's law:** each partial goes `panpot/14` to the left and the rest to the right (Munt `Partial.cpp`). Panpot = CC10 / 9 (`Part::setPan`), in even steps only, and high values are left (MT-32 sense). Parts that send no CC10 keep the power-on pan (`mt32.default_pan`). Rhythm keys take the rhythm setup's panpot per key from the control ROM; MI1 sends no SysEx.
+- **MI1 never moves a channel's pan within a song**, so a fixed pan per instrument loses nothing.
+- **How an instrument is placed:**
+  - *Generator 2 silent* (`single`, kits): generator 2 becomes a copy of generator 1 (same envelope and waves). Generator 1 goes left at `left` × its volume, generator 2 right at the rest. The mono sum is unchanged in a linear DOC, and the voice frees when it did. Kit zones each take the hit-weighted pan of their rhythm keys.
+  - *Pairs* (generators play different partials): all left, all right, or one generator per side, whichever is nearest. Volumes are unchanged.
+- **Needs a stereo card,** or GSSquared, which mirrors one side to both when every running oscillator is on it (docs/ninjatrackerplus.md). A stock IIgs is mono.
+- **Open:**
+  - the real DOC's non-linear volume makes the split halves quieter than linear (next section);
+  - whether MIDI Synth writes the Stereo field to the oscillators' channel bits as the ERS says (to check with docscope);
+  - generator 2 now plays in `single` instruments, so MIDI Synth updates two envelopes per voice. CPU cost unmeasured.
 
 ## Open questions
 - What the bank header bytes at `$030`–`$2FF` (`INST_TOPKEYWV_OFFSET`) hold.
