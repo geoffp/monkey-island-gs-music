@@ -489,9 +489,9 @@ midisynth-keytest profile="best-thin-stereo" song="160": fetch-system6 fetch-cp2
 
 # Steal check (src/migs/midisynth_stealcheck.py): play songs of per-song MIDI Synth profiles
 # (built by `just msbanks`) in GSSquared, sample the DOC, and report MIDI Synth's voice steals
-# and release tails (sound ids: just midisynth-stealcheck "160 162" "best-thin-stereo best")
+# and release tails (sound ids: just midisynth-stealcheck "160 162" "best-thin-stereo pairs")
 # (the disk is built at low priority, the emulator runs at normal priority, as every emu recipe)
-midisynth-stealcheck songs profiles="best-thin-stereo best": fetch-gssquared fetch-mcp (_mssteal-disk songs profiles)
+midisynth-stealcheck songs profiles="best-thin-stereo pairs": fetch-gssquared fetch-mcp (_mssteal-disk songs profiles)
     uv run midisynth-stealcheck --game {{game}} run --config {{out}}/disks/{{lowercase(prefix)}}-mssteal.gs2 --songs {{songs}} --profiles {{profiles}}
 
 _mssteal-disk songs profiles: fetch-system6 fetch-cp2 msplay

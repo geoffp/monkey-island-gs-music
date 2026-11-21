@@ -31,11 +31,6 @@ per_song = "pairs"
 doc_volume = true
 folder = "Pairs"
 
-[profiles.best]           # per instrument, whichever of the two docsim2 scores closer to Munt
-per_song = "best"
-doc_volume = true
-folder = "Best"
-
 [profiles.best-thin-stereo]  # THE DEFAULT MIDI Synth profile (user, 2026-11-21: "the stereo imaging sounds great"): best, thinned to 7 voices (src/migs/msthin.py:
 # inner chord notes give way before bass, lead and drums, so MIDI Synth never steals), with each instrument and kit zone panned as the MT-32
 per_song = "best"         # pans it (src/migs/msstereo.py; needs a stereo card, or GSSquared)
