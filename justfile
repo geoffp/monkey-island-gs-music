@@ -42,13 +42,14 @@ smf2wav  := vendor / "munt/bin/mt32emu-smf2wav"
 sf2      := vendor / "soundfonts/GeneralUser-GS.sf2"
 
 # Pinned versions / checksums (sha256)
-mcp_ver       := "v0.1.4"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
+mcp_ver       := "v0.1.5"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
 mcp_asset     := if platform == "linux-x86_64" { "linux-amd64" } else if platform == "linux-aarch64" { "linux-arm64" } else if platform == "macos-x86_64" { "darwin-amd64" } else if platform == "macos-aarch64" { "darwin-arm64" } else { "" }
-mcp_sha       := if mcp_asset == "linux-amd64" { "20867888552a2e854287bd6dd3828f6ddfd76573d667d846f6c72c3b40ca5e27" } else if mcp_asset == "linux-arm64" { "98ce4b2f33b918de8c90c229889c29413eed547c6b4dbd5c8431e6ff1e18ab63" } else if mcp_asset == "darwin-amd64" { "9c43d88b664a19256d1ef6edc85132daf9a1703fab3d563795c1eefdcb2a5a18" } else { "adf40bb1d6439364fdaf11580df9ecc4d462e1f90207d98cd6568fd7b1220bc7" }
-gs2_ver       := "v1.0.0"   # jawaidbazyar2/gssquared
-gs2_sha       := "a4ca6e0a5de1bbc4c93150dd7fd11a7c9a2e68a949101e3b9925136e4449778d"   # AppImage
-gs2_dmg       := "gssquared-1.0.1953-Darwin.dmg"
-gs2_dmg_sha   := "96d476f15291bd92f6b676b4089e642327320f2eaaab975ef30777c43b9fc15b"
+mcp_sha       := if mcp_asset == "linux-amd64" { "816f70a62e48896b93dcc69074cb061c4bb2f1ad01d1e244996517e98f33911b" } else if mcp_asset == "linux-arm64" { "3c9602d5ada0a228b02b2b83d0b7029400a42595a1a25372c97c75759d5f4639" } else if mcp_asset == "darwin-amd64" { "9725e57ff473c3590e14778cbbd629051dda66202b5b246da748fd7ce7e2cae3" } else { "a704a5047190016dc7bd84b09849a27e58f83656e9a5896ea2a0e37b83fa64f4" }
+gs2_ver       := "v1.1.0"   # jawaidbazyar2/gssquared
+gs2_sha       := "edb44f9a7e8b8fb7f83cf3ab1cf04ba5a6eb70988fd1a56ee20b9e648299ca1f"   # AppImage
+gs2_appimage  := "gssquared-1.1.2072-Linux.AppImage"
+gs2_dmg       := "gssquared-1.1.2072-Darwin.dmg"
+gs2_dmg_sha   := "ca9dcdee451ad2c6fdcef2dcd7643e4194e9c370b864c40919f3a2295d87f52f"
 cp2_ver       := "1.2.0"    # fadden/CiderPress2 (no published checksums: pinned here)
 cp2_sha       := if cp2_zip == "linux-x64_sc" { "8c8748a0b484b4a778354146ffe4b6b44527f066b440a2e7bccebf4050948981" } else { "a1b9d98adb7ca020d103a271eea67025e2eb03f7aa132907d5b8d4471ddc93c6" }
 munt_tag      := "munt_2_8_3"
@@ -165,7 +166,7 @@ fetch-gssquared:
     rel={{gh}}/jawaidbazyar2/gssquared/releases/download/{{gs2_ver}}
     case "{{platform}}" in
       linux-x86_64)
-        {{fresh}} get $rel/GSSquared-x86_64.AppImage "{{gs2}}" {{gs2_sha}}; chmod 755 "{{gs2}}";;
+        {{fresh}} get $rel/{{gs2_appimage}} "{{gs2}}" {{gs2_sha}}; chmod 755 "{{gs2}}";;
       macos-*)
         [ -x "{{gs2}}" ] && exit 0
         d="{{vendor}}/gssquared"; {{fresh}} get $rel/{{gs2_dmg}} "$d/{{gs2_dmg}}" {{gs2_dmg_sha}}
