@@ -461,7 +461,7 @@ midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
     rm -rf "$st" "$img" && mkdir -p "$st/VOLTEST" "{{out}}/seq/voltest"
     just _ms-system "$st"
     uv run midisynth-voltest build -o {{out}}/seq/voltest
-    for f in {{out}}/seq/voltest/*; do case "$f" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; esac; cp "$f" "$st/VOLTEST/$(basename "$f")#$t"; done
+    for f in {{out}}/seq/voltest/*; do case "$f" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; *) continue;; esac; cp "$f" "$st/VOLTEST/$(basename "$f")#$t"; done
     uv run msdisk --game {{game}} "$st"
     {{fit_image}} "$img" {{prefix}}.MSVOL "$st" '"$cp2" add "$img" *'
     rm -rf "$st"
