@@ -8,6 +8,10 @@
 # toward its row (quantize = 1). Smaller rows = more pattern RAM and player CPU.
 
 [defaults]
+dry_render = true        # every sample (and docsim2's references) from Munt's LA32 output without the reverb's
+                         # wet leak (-41 to -49 dB re peak in drum and release tails; munt.render dry, docs/mt32-rom.md
+                         # "Dry renders"): the default since 2026-11-22 (user, after the MI1 trial dry-per-song:
+                         # "better all around"). In every cache key (-dry), so dry sounds are priced on their own.
 doc_volume = "measured"   # MOD volumes remapped for the real DOC's volume curve (config/doc-volume.toml,
                           # src/migs/docvolume.py): the default since 2026-11-16 (user). The real chip plays
                           # quiet volumes 10-30 dB below linear, so soft parts all but vanished on a real

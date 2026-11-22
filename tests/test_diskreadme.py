@@ -39,14 +39,13 @@ def test_monkey_islands_readme_comes_out_as_it_was_written_by_hand(tmp_path):
                "plays quiet volumes far quieter than emulators do, so soft parts\n"
                "nearly vanish; the volumes here are raised to bring them back to the\n"
                "levels the MT-32 played them at. In an emulator, the soft parts come\n"
-               "out too loud.\n\n")   # the default since 2026-11-16
+               "out too loud.\n\n"   # the default since 2026-11-16
+               "The instruments are sampled from the MT-32 without the faint reverb\n"
+               "its recordings otherwise carry, so drum and note tails end where\n"
+               "the instrument does.\n\n")   # dry renders, the default since 2026-11-22
     trials = ("SHOT.PER.SONG  As INST.PER.SONG, but a decaying sound whose tone\n"
               "               changes as it fades may be stored whole, as one long\n"
-              "               sample, instead of an attack and a loop. A trial.\n\n"
-              "DRY.PER.SONG   As INST.PER.SONG, but sampled from the MT-32 without\n"
-              "               the faint reverb that its recordings otherwise carry,\n"
-              "               so drum and note tails end where the instrument does.\n"
-              "               A trial.\n\n")       # 2026-11-22: the trial folders listed
+              "               sample, instead of an attack and a loop. A trial.\n\n")
     want = (old.stdout.replace(*shared).replace("The file names (", loops + "The file names (")
             .replace("and coarser.\n\n", "and coarser.\n\n" + trials + real_gs, 1)
             .replace("built two ways:", "built in several ways:"))

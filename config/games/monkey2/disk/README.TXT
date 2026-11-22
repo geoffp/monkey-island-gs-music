@@ -25,6 +25,10 @@ nearly vanish; the volumes here are raised to bring them back to the
 levels the MT-32 played them at. In an emulator, the soft parts come
 out too loud.
 
+The instruments are sampled from the MT-32 without the faint reverb
+its recordings otherwise carry, so drum and note tails end where
+the instrument does.
+
 Songs that loop in the game loop here too, for as long as they play;
 the others play once and stop. Where the game changes a song as you
 walk around (iMUSE), these play it as it starts, before any change.

@@ -30,16 +30,15 @@ SHOT.PER.SONG  As INST.PER.SONG, but a decaying sound whose tone
                changes as it fades may be stored whole, as one long
                sample, instead of an attack and a loop. A trial.
 
-DRY.PER.SONG   As INST.PER.SONG, but sampled from the MT-32 without
-               the faint reverb that its recordings otherwise carry,
-               so drum and note tails end where the instrument does.
-               A trial.
-
 These files' volumes are set for a real IIGS. The real sound chip
 plays quiet volumes far quieter than emulators do, so soft parts
 nearly vanish; the volumes here are raised to bring them back to the
 levels the MT-32 played them at. In an emulator, the soft parts come
 out too loud.
+
+The instruments are sampled from the MT-32 without the faint reverb
+its recordings otherwise carry, so drum and note tails end where
+the instrument does.
 
 Songs that loop in the game loop here too, from the start, for as
 long as they play; the others play once and stop.
