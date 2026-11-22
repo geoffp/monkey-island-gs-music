@@ -271,11 +271,12 @@ def split_channels(ctrl: mt32rom.ControlRom, program: int) -> bool | None:
     return any(mt32rom.PARTIAL_MIX[st - 1] == 3 for st, _ in t.pairs())
 
 
-def sample(m: dict, cc10: int, render_note, hold: float, split: bool | None = None) -> StereoSound:
+def sample(m: dict, cc10: int, render_note, hold: float, split: bool | None = None,
+           long_loops: bool = True) -> StereoSound:
     """Slot `m` from its stereo render at CC10 `cc10` (`render_note(program, key, hold, pan,
     stereo=True)` -> (n, 2)), its long loops' seams found but their sizes not yet chosen.
     `split`: the channels get waves of their own (split_channels); None: when their residual
-    is over PROPORTIONAL_DB."""
+    is over PROPORTIONAL_DB. `long_loops` False: one-cycle loops only (msdetuned's profile)."""
     x2 = render_note(program=m["program"], key=m["key"], hold=hold, pan=cc10, stereo=True)
     left, right = x2[:, 0], x2[:, 1]
     mono = x2.mean(axis=1)
@@ -292,7 +293,7 @@ def sample(m: dict, cc10: int, render_note, hold: float, split: bool | None = No
     for tag, x, ch in sources:
         sw = swing_db(x, a, 0.5, hold - 0.05)
         side = Side(f"{m['name'][:12]}{tag}", x, a, f0, nbytes, sw)
-        if sw >= BEAT_MIN_DB:
+        if sw >= BEAT_MIN_DB and long_loops:
             if long_x2 is None:
                 long_x2 = render_note(program=m["program"], key=m["key"], hold=LONG_HOLD, pan=cc10, stereo=True)
             lx = long_x2.mean(axis=1) if ch == 2 else long_x2[:, ch]
@@ -333,10 +334,11 @@ def plan_loops(sounds: list[StereoSound], other_bytes: list[int], first: int, la
 
 
 def build_slots(entries: list[dict], pans: dict[int, int], ctrl: mt32rom.ControlRom, render_note, hold: float,
-                other_bytes: list[int], first: int, last: int, log=print) -> dict[int, StereoSound]:
+                other_bytes: list[int], first: int, last: int, log=print, long_loops: bool = True) -> dict[int, StereoSound]:
     """slot -> StereoSound for the `entries` (spec melodic entries) at their CC10 `pans`
-    (slot -> CC10), long loops sized to fit beside `other_bytes` in DOC pages [first, last]."""
-    sounds = {m["slot"]: sample(m, pans[m["slot"]], render_note, hold, split_channels(ctrl, m["program"]))
+    (slot -> CC10), long loops (unless not `long_loops`) sized to fit beside `other_bytes` in
+    DOC pages [first, last]."""
+    sounds = {m["slot"]: sample(m, pans[m["slot"]], render_note, hold, split_channels(ctrl, m["program"]), long_loops)
               for m in entries}
     plan_loops(list(sounds.values()), other_bytes, first, last)
     for slot, snd in sounds.items():
@@ -345,7 +347,7 @@ def build_slots(entries: list[dict], pans: dict[int, int], ctrl: mt32rom.Control
         loops = ", ".join(
             (f"{s.loop_bytes} B loop of {s.seam.length / SR:.3f} s @ {s.loop_rate:.0f} Hz (seam {s.seam.corr:.3f})"
              if s.is_long else "one-cycle loop" + (f" (seam {s.seam.corr:.3f}: no room)" if s.seam else
-                                                    " (no seam)" if s.swing >= BEAT_MIN_DB else ""))
+                                                    " (no seam)" if s.swing >= BEAT_MIN_DB and long_loops else ""))
             + f", swing {s.swing:.1f} dB" for s in snd.sides)
         log(f"    slot {slot:2d} {snd.spec['name']:<12} key {snd.spec['key']}: stereo render CC10 {snd.cc10} (left {snd.shares[0]:.2f}), "
             f"{'shared waves' if len(snd.sides) == 1 else 'waves per channel'} (L-gR {snd.residual_db:.0f} dB): {loops}")

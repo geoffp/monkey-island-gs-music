@@ -23,6 +23,10 @@ ROM's timbre, times the PCM ROM sample's own contour), not from the render's lou
 `--stereo-render` (trial profile `pairs-stereo-render`): each melodic sound not panned hard is
 sampled from Munt's stereo render instead (msstereorender.py): generator 1 its left channel,
 generator 2 its right, with long loops that keep its beating.
+
+`--detuned` (with `--stereo-render`; trial profile `pairs-detuned`): of those, each sound whose
+partials beat plays two detuned one-cycle loops on each side instead (msdetuned.py), and the
+rest one-cycle loops only (no long loops).
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, mskeys, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
+from . import games, msdetuned, mskeys, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -221,11 +225,13 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 
 
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
-          rom_pcm=None, stereo_render: dict[int, int] | None = None):
+          rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
-    (msstereorender: generator 1 the left channel, generator 2 the right)."""
+    (msstereorender: generator 1 the left channel, generator 2 the right). `detuned`: of
+    those, the ones whose partials beat play two detuned one-cycle loops a side (msdetuned),
+    the others one-cycle loops only."""
     render_note = lambda **kw: render(smf2wav, roms, cache, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
@@ -236,13 +242,19 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
              *(z.wave for z in drum_list)]
     reserve = spec.get("reserve_pages", 0)
-    sr = msstereorender.build_slots([m for m in spec["melodic"] if m["slot"] in stereo_render], stereo_render, ctrl,
-                                    render_note, hold, [len(w.data) for w in waves], FIRST_PAGE, 255 - reserve, log)
+    sr_entries = [m for m in spec["melodic"] if m["slot"] in stereo_render]
+    groups = msdetuned.chosen(sr_entries, stereo_render, ctrl, render_note, hold, log) if detuned else {}
+    det = msdetuned.build_slots([m for m in sr_entries if m["slot"] in groups], groups, stereo_render, ctrl,
+                                render_note, hold, log)
+    waves += [w for snd in det.values() for w in snd.waves]
+    sr = msstereorender.build_slots([m for m in sr_entries if m["slot"] not in groups], stereo_render, ctrl,
+                                    render_note, hold, [len(w.data) for w in waves], FIRST_PAGE, 255 - reserve, log,
+                                    long_loops=not detuned)
     waves += [w for snd in sr.values() for w in snd.waves]
     pages = allocate(waves, FIRST_PAGE, 255 - reserve)
     used = sum(w.pages for w in waves)
     loudest = max([p.s.loudness for ps in melodic.values() for p in ps] + [z.loudness for z in drum_list]
-                  + [snd.loudness for snd in sr.values()])
+                  + [snd.loudness for snd in sr.values()] + [snd.loudness for snd in det.values()])
     silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
     insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
     beating = {m["slot"] for m in spec["melodic"] if m["slot"] in melodic and m["program"] < 128 and beats(
@@ -253,6 +265,9 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
         programs.update(dict.fromkeys(m["covers"], m["slot"]))
         if m["slot"] in sr:
             insts[m["slot"]] = sr[m["slot"]].instrument(pages, loudest)
+            continue
+        if m["slot"] in det:
+            insts[m["slot"]] = det[m["slot"]].instrument(pages, loudest, silence)
             continue
         insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence)
         log(f"    slot {m['slot']:2d} {m['name']:<12} key {m['key']}: "
@@ -348,6 +363,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stereo-render", action="store_true",
                     help="sample each melodic sound not panned hard from Munt's stereo render: generator 1 the left "
                          "channel, generator 2 the right, long loops for sounds that beat (msstereorender.py)")
+    ap.add_argument("--detuned", action="store_true",
+                    help="with --stereo-render: a sound whose partials beat plays two detuned one-cycle loops a side "
+                         "(msdetuned.py); the others one-cycle loops only")
     ap.add_argument("--rom-envelope", action="store_true",
                     help="take each generator's envelope from the MT-32 ROM's TVA data, not the render (mt32tva.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
@@ -355,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
     ap.add_argument("--cache", type=Path, default=Path("build/cache/mt32samples"))
     args = ap.parse_args(argv)
+    if args.detuned and not args.stereo_render:
+        ap.error("--detuned needs --stereo-render")
     game = games.load(args.game)
     shared = sounds.load(args.spec or game.config("mt32sounds.toml"), bank=game.label)
     ctrl = mt32rom.read_control(args.roms / "MT32_Control.ROM")
@@ -372,7 +392,8 @@ def main(argv: list[str] | None = None) -> int:
         pans = channel_pans(mido.MidiFile(path))
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}
         bank, wb, programs, drums, drum_seconds, beating = build(
-            spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots)
+            spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots,
+            detuned=args.detuned)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:

@@ -52,6 +52,16 @@ doc_volume = true
 rom_envelope = true
 folder = "Pairs.StereoRnd"
 
+[profiles.pairs-detuned]  # trial: pairs-stereo-render without long loops: each sound not panned hard whose partials beat
+per_song = "pairs"        # plays two one-cycle loops a side, one per partial group, tuned the MT-32's detune apart
+stereo_render = true      # (src/migs/msdetuned.py), so it beats at every key with one-cycle smoothness, but has no
+detuned = true            # attack wave; the other such sounds: stereo render with one-cycle loops (attack kept)
+thin = true
+stereo = true             # hard-panned sounds and kits: msstereo's placement
+doc_volume = true
+rom_envelope = true
+folder = "Pairs.Detuned"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute
