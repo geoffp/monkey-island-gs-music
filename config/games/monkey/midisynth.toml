@@ -71,6 +71,16 @@ doc_volume = true
 rom_envelope = true
 folder = "Pairs.Dry"
 
+[profiles.pairs-rom-loops]  # trial (plans/midisynth-rom-pcm.md stage 1): pairs-dry, but a generator that is one looped
+per_song = "pairs"        # PCM wave plays the ROM's own loop (src/migs/msrompcm.py): one exact period, averaged over
+dry = true                # the periods the ROM loop holds, band-limited to the song's upper-quartile key, level-
+rom_loops = true          # matched to the sampled loop and tuned from Munt's pitch. In MI1 only Pipe Org 2's pair
+thin = true               # 1-2 (PCM 50: 4 periods of 512, an octave below its nominal pitch, which a sampled
+stereo = true             # one-cycle loop at the nominal pitch can't hold); waves 51 and 106 don't repeat exactly
+doc_volume = true
+rom_envelope = true
+folder = "Pairs.RomLoop"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

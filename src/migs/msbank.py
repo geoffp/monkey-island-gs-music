@@ -42,7 +42,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, msdetuned, mskeys, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
+from . import games, msdetuned, mskeys, msrompcm, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -133,9 +133,15 @@ def rom_enveloped(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, pcm, hol
 
 
 def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
-                 rom_pcm=None, log=print) -> list[Part]:
-    """`rom_pcm`: the PCM ROM's samples, to take the envelopes from the ROM (rom_enveloped)."""
+                 rom_pcm=None, log=print, rom_loops=None) -> list[Part]:
+    """`rom_pcm`: the PCM ROM's samples, to take the envelopes from the ROM (rom_enveloped).
+    `rom_loops`: the PCM ROM's samples, to play a looped PCM part's loop from the ROM (msrompcm)."""
     parts = _sample_parts(m, design, ctrl, render_note, hold)
+    if rom_loops is not None and design != "single" and m["program"] < 128:
+        tb = ctrl.timbre_bytes(m["program"])
+        rn = lambda timbre, **kw: render_note(program=0, timbre=timbre, **{k: v for k, v in kw.items() if k != "program"})
+        parts = [Part(p.mask, msrompcm.rom_loop(m, tb, p.mask, p.s, ctrl, rom_loops, rn, hold,
+                                               max(m.get("score_keys", []) + [m["key"]]), log) or p.s) for p in parts]
     return parts if rom_pcm is None else rom_enveloped(m, parts, ctrl, rom_pcm, hold, log)
 
 
@@ -196,13 +202,13 @@ def score_db(m: dict, parts: list[Part], render_note) -> float:
 
 
 def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
-                 log=print, rom_pcm=None) -> list[Part]:
+                 log=print, rom_pcm=None, rom_loops=None) -> list[Part]:
     """The parts for a slot: the design's, or for `best` whichever of single and pairs scores
     closer to Munt (score_db)."""
     if design != "best":
-        return sample_parts(m, design, ctrl, render_note, hold, rom_pcm, log)
+        return sample_parts(m, design, ctrl, render_note, hold, rom_pcm, log, rom_loops)
     single = sample_parts(m, "single", ctrl, render_note, hold, rom_pcm, log)
-    pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log)
+    pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log, rom_loops)
     if len(pairs) == 1 and pairs[0].mask == single[0].mask:
         return single
     a, b = score_db(m, single, render_note), score_db(m, pairs, render_note)
@@ -225,18 +231,20 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 
 
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
-          rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False):
+          rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False,
+          rom_loops=None):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
     (msstereorender: generator 1 the left channel, generator 2 the right). `detuned`: of
     those, the ones whose partials beat play two detuned one-cycle loops a side (msdetuned),
     the others one-cycle loops only. `dry`: sample Munt's LA32 output without the reverb's
-    wet leak (munt.render dry, docs/mt32-rom.md "Dry renders")."""
+    wet leak (munt.render dry, docs/mt32-rom.md "Dry renders"). `rom_loops`: the PCM ROM's
+    samples, for looped PCM parts' loops from the ROM (msrompcm)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
-    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm) for m in spec["melodic"]
+    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops) for m in spec["melodic"]
                if m["slot"] not in stereo_render}
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
@@ -371,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="take each generator's envelope from the MT-32 ROM's TVA data, not the render (mt32tva.py)")
     ap.add_argument("--dry", action="store_true",
                     help="sample Munt's LA32 output without the reverb's wet leak (munt.render dry)")
+    ap.add_argument("--rom-loops", action="store_true",
+                    help="pairs: a part that is one looped PCM wave plays its loop from the PCM ROM (msrompcm.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -396,7 +406,8 @@ def main(argv: list[str] | None = None) -> int:
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}
         bank, wb, programs, drums, drum_seconds, beating = build(
             spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots,
-            detuned=args.detuned, dry=args.dry)
+            detuned=args.detuned, dry=args.dry,
+            rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:
