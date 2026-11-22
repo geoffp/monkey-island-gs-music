@@ -31,6 +31,25 @@ def test_a_decaying_sound_reaches_zero_by_itself_so_its_voice_frees():
     assert dt.ENVELOPE_RATE_SECONDS[e[7]] < 13                   # and gets there (decay 3 isn't the slowest)
 
 
+def test_levels_stay_at_most_127_when_the_contour_peaks_late():
+    # a swell whose peak comes in the last 0.6 s and a louder moment just after note-off (as
+    # msstereorender's loop-averaged contour beside the raw one): the sustain window reaches
+    # past note-off, which once read 129 (MI160 Fantasy)
+    env = _contour([(0, -60), (0.3, -3), (1.6, 0), (2.0, 0), (2.03, 2), (2.06, 2), (2.1, -40), (3.0, -80)], 3.0)
+    e = fit_envelope(env, 0, int(2.0 * SR))
+    assert max(e[0:12:2]) <= 127 and e[6] == 127
+
+
+def test_envelope_refuses_levels_midisynth_cant_take():
+    import pytest
+    from migs.midisynth import envelope
+    with pytest.raises(ValueError):
+        envelope(decay2=(129, 3))
+    with pytest.raises(ValueError):
+        envelope(release1=(0, 32))
+    assert len(envelope(sustain=127)) == 16
+
+
 def test_map_toml_is_what_mid2seq_reads():
     m = tomllib.loads(map_toml("config/games/monkey/mt32sounds.toml", {9: 2, 13: 2}, {36: [0, 40], 38: [0, 42]}))
     assert m["programs"] == {"9": 2, "13": 2} and m["drums"]["38"] == [0, 42]

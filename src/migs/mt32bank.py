@@ -58,7 +58,10 @@ def fit_envelope(env: np.ndarray, start: int, off: int) -> bytes:
     note-off, and a release fitted to the fall after note-off."""
     top = float(np.max(env[start:off])) or 1.0
     half = int(0.05 * SR)                    # average +-50 ms: tremolo/beating would mislead points
-    lv = lambda i: int(round(127 * float(np.mean(env[max(i - half, 0):max(min(i + half, len(env)), 1)])) / top))
+    # at most 127: a window round note-off reaches past `off`, where the contour may sit above
+    # its peak before it (msstereorender's loop-averaged contour: MI160 Fantasy read 129, which
+    # MIDI Synth can't take, docs/iigs-midisynth.md "Stereo from Munt's render")
+    lv = lambda i: min(127, int(round(127 * float(np.mean(env[max(i - half, 0):max(min(i + half, len(env)), 1)])) / top)))
     pk = start + int(np.argmax(env[start:off]))
     t = lambda a, b: (b - a) / SR
     d1, d2 = min(pk + int(0.15 * SR), off), min(pk + int(0.6 * SR), off)

@@ -260,7 +260,13 @@ def played_key(key: int) -> int:
 def envelope(attack=(127, 31), decay1=(127, 31), decay2=(127, 31), sustain=127, decay3_rate=31,
              release1=(0, 20), release2=(0, 31), release3_rate=31, decay_gain=0,
              velocity_gain=4, pitch_bend_range=0) -> bytes:
-    """EnvelopeRec (ERS 14-17): (level 0-127, rate 0-31) pairs; rate 31 = instant."""
+    """EnvelopeRec (ERS 14-17): (level 0-127, rate 0-31) pairs; rate 31 = instant. A level
+    over 127 is refused: MIDI Synth stopped on one (MI160's Fantasy at level 129 froze MSPLAY
+    in GSSquared, docs/iigs-midisynth.md "Stereo from Munt's render")."""
+    segs = (attack, decay1, decay2, (sustain, decay3_rate), release1, release2, (0, release3_rate))
+    for level, rate in segs:
+        if not (0 <= level <= 127 and 0 <= rate <= 31):
+            raise ValueError(f"envelope segment (level {level}, rate {rate}) outside levels 0-127, rates 0-31")
     return bytes([*attack, *decay1, *decay2, sustain, decay3_rate, *release1, *release2,
                   release3_rate, decay_gain, velocity_gain, pitch_bend_range])
 
