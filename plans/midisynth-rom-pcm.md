@@ -1,6 +1,6 @@
 # Sounds straight from the MT-32's PCM ROM (MIDI Synth, and what NTP gets)
 
-Status: research and plan, 2026-11-22. Nothing built. The question (the user): could MIDI Synth
+Status: research and plan, 2026-11-22. **Stage 0 built and passed** the same day (`src/migs/mt32tvp.py`, `src/migs/la32pcm.py`, `uv run la32pcm`: 58 PCM partials at 51–402 dB against Munt; docs/mt32-rom.md "LA32 PCM emulation"). **Stage 0b built as trials** (MIDI Synth `pairs-dry`, NTP `dry-per-song`; docs/mt32-rom.md "Dry renders"), unheard. Stages 1 and later not started. The question (the user): could MIDI Synth
 instruments, and maybe the NTP builds, take PCM attacks and loops **directly from the MT-32 ROM**
 instead of sampling Munt's output?
 

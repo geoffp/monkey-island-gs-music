@@ -225,14 +225,15 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 
 
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
-          rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False):
+          rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
     (msstereorender: generator 1 the left channel, generator 2 the right). `detuned`: of
     those, the ones whose partials beat play two detuned one-cycle loops a side (msdetuned),
-    the others one-cycle loops only."""
-    render_note = lambda **kw: render(smf2wav, roms, cache, **kw)
+    the others one-cycle loops only. `dry`: sample Munt's LA32 output without the reverb's
+    wet leak (munt.render dry, docs/mt32-rom.md "Dry renders")."""
+    render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
     melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm) for m in spec["melodic"]
@@ -368,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
                          "(msdetuned.py); the others one-cycle loops only")
     ap.add_argument("--rom-envelope", action="store_true",
                     help="take each generator's envelope from the MT-32 ROM's TVA data, not the render (mt32tva.py)")
+    ap.add_argument("--dry", action="store_true",
+                    help="sample Munt's LA32 output without the reverb's wet leak (munt.render dry)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -388,12 +391,12 @@ def main(argv: list[str] | None = None) -> int:
         name = f"{game.prefix}{sid}"
         notes, chan_prog = read_notes(path)[:2]
         spec = song_spec(shared, notes, chan_prog, name)
-        print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''})")
+        print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''}{', dry' if args.dry else ''})")
         pans = channel_pans(mido.MidiFile(path))
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}
         bank, wb, programs, drums, drum_seconds, beating = build(
             spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots,
-            detuned=args.detuned)
+            detuned=args.detuned, dry=args.dry)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:

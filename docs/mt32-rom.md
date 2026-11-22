@@ -78,7 +78,7 @@ This is the basis for the `pairs` MIDI Synth design (`src/migs/msbank.py`, docs/
   - velocity term = |s − 50| − (s − 50)(velocity − 64)/64, with s the velocity sensitivity;
   - each envelope target is base + level, so level 100 is 37.6 dB above level 0.
   - **An MT-32 envelope is therefore piecewise linear in dB**, where MIDI Synth's is linear in amplitude.
-- **Phases:** attack (time 1 to level 1), then time 2 to level 2, time 3 to level 3, time 4 to level 4, then the sustain holds until note-off. A time of 0 is an instant jump. If level 4 is 0, the partial ends after phase 4; if levels 3 and 4 are 0, after phase 3, and so on.
+- **Phases:** attack (time 1 to level 1), then time 2 to level 2, time 3 to level 3, time 4 to level 4, then the sustain holds until note-off. A time of 0 is an instant jump. If level 4 is 0, the partial ends after phase 4; if levels 3 and 4 are 0, after phase 3, and so on. **Not on the old MT-32** (correction, 2026-11-22): its ROMs set Munt's `quirkTVAZeroEnvLevels` (`Synth.cpp`, `OLD_MT32_*` quirks), so only a zero level 4 ends the partial (after phase 4); a zero level 2 or 3 is a ramp to the base amp. `mt32tva.tva_points` keeps the general rule by default (msbank's `rom_envelope` fits were made with it) and takes `zero_levels_quirk=True` for the old one; `la32pcm` turns it on ("LA32 PCM emulation" below).
   - A no-sustain timbre goes straight from phase 4 into its release and ignores note-off.
   - At note-off the release ramps to 0 from wherever the envelope is, with increment −time 5.
 - **Segment times:** increment = `envLogarithmicTime[depth]` − time = ⌈64 + 8 log₂ depth⌉ − T. The ramp's step per sample is about 2^((increment + 24)/8) / 2^18 amp units, so a segment takes about 2^(7 + T/8) samples at 32 kHz (4 ms × 2^(T/8)) **whatever its depth**. Each phase then waits 7 samples (the ramp's interrupt delay).
@@ -103,3 +103,73 @@ This is the basis for the `pairs` MIDI Synth design (`src/migs/msbank.py`, docs/
   | Shakuhachi p3+p4, Chorale p1+p2, Acou Bass2 | 2.1–2.4 dB | beating; Acou Bass2's TVF (cut 43) |
 
 - **Below about −35 dB** Munt keeps a tail for a second or more after the model's partial has ended (reverb in the render). It's below the −20 dB point where the MIDI Synth envelopes end anyway.
+
+## LA32 PCM emulation (2026-11-22, `uv run la32pcm`)
+`src/migs/la32pcm.py` plays one PCM partial from the user's ROMs as the LA32 does, and `src/migs/mt32tvp.py` is Munt's `TVP.cpp` (pitch) ported integer for integer. Stage 0 of `plans/midisynth-rom-pcm.md`: no audible output yet, nothing in a build uses it. Sources: Munt `munt_2_8_3`: `LA32WaveGenerator.cpp`, `Partial.cpp`, `TVP.cpp`, `TVA.cpp` (`reset`, `nextPhase`, `recalcSustain`), `LA32Ramp.cpp`, `Part.cpp` (`setVolume`, `setPan`, `stopNote`), `Poly.cpp`, `Synth.cpp` (quirks), `Analog.cpp`.
+- **The PCM ROM is 512 KB:** 256 K samples of 2 bytes (`mt32rom.PCM_ROM_SAMPLES`, corrected 2026-11-22). `mt32rom.read_pcm_log` gives the decoded 16-bit log words; `PcmWave.no_master_tune` is the length byte's bit 0.
+- **A sample:**
+  - ROM word: sign + 15 bits; its log value is (32787 − |s|) × 2 in 1/4096 octave of attenuation, plus the TVA's amp >> 10 (65544 − ⌈256 *a*⌉), clipped at 65535;
+  - unlog: `interpolateExp(v & 4095) >> (v >> 12)`;
+  - the two ROM samples around the position are interpolated linearly with a 7-bit factor ((pos & 255) >> 1), in 16-bit integers; a ring-modulation slave takes the first only (none in MI1: untested);
+  - a looped wave wraps its whole length; a one-shot stops at the sample whose advance passes its end (that sample is already silent).
+- **The step has 8 fraction bits** (Munt's comment: seen in the lengths of captured PCM waves): `interpolateExp(~pitch & 4095) << (pitch >> 12) >> 9`, in 1/256 of a ROM sample a sample. Pitch 20480 is 256, exact; a low step plays flat: Trombone 2's attack at key 46 asks 29.43/256 and gets 29 (−25.7 cents), Pipe Org 2 p1 at key 73 −12.6 cents, Fantasy p3 at key 69 −14.0, Xylophone at key 76 −17.1. Munt's renders (and so every sample in our builds) have it baked in; anything played from the ROM must truncate the same way to match.
+- **Pitch (TVP):** base pitch with the old MT-32's key-shift and 16-bit overflow quirks; the pitch envelope (velocity, time keyfollow, the `lowerDurationToDivisor` table); the LFO; and the MCU timer, which updates the pitch every 8 + (`rand()` & 3) samples. **The jitter is glibc `rand()` from seed 1** (Munt calls it unseeded): `mt32tvp.GlibcRand` reproduces it (1804289383, 846930886, 1681692777, ...). Another generator costs 15–55 dB on pitch-enveloped partials (Violin 2 p1: 73.9 dB with glibc's sequence, 28.4 with another random one, 19.7 with no jitter), so **the check matches only a Munt built against glibc**: on macOS (BSD `rand()`) expect lower figures there.
+- **What else the match needed** (each worth 10–60 dB on some partials):
+  - the part's level: CC7 100 is level 78 (`Part::setVolume`: CC7 × 100 / 127), not 100;
+  - the old MT-32's zero-level quirk (above; Violin 2 p1, Shakuhachi p1, the toms and Quijada failed at 4–27 dB without it);
+  - `TVA::recalcSustain` at every TVP pitch update: phase 4 at the sustain's own level ramps to one unit below it (to get an interrupt), and the next pitch update ramps it back up at increment 62 (Elec Org 2 p1 was 0.38 dB low from 50 ms on);
+  - a no-sustain timbre (the drums) ignores note-off in its TVP too, not only its TVA (`Part::stopNote`);
+  - the TVA's first sample: LA32Ramp moves to the reset's target in its first `nextValue`, so the curve is one sample on from `tva_points`' (Marimba p3 38 → 51 dB, Closed Hat 45 → 53).
+- **Old MT-32 pan:** panpot = CC10 / 9, then & 0x0E; the factors are int(0.5 + *i* × 8192/14), applied >> 13. At CC10 64, left 3511 and right 4681 (L/R 0.750).
+- **Checked against Munt:** each PCM partial of MI1's sounds, alone (the timbre with its other partials muted, part 1, CC7 100, velocity 100, held 1 s; drums 0.3 s), at each slot key from `mt32sounds.toml` plus the plan's extra keys, against Munt's dry streams ("Dry renders" below). SNR after the best lag and least-squares gain (the gain is 2.000: Munt's NICE DAC mode doubles each stream). **58 partials, 51.2 to 401.8 dB, median 76.2; gate 35 dB, none below** (about 10 s). 18 are bit-exact (348–402 dB: Sax 1 p3/p4, Vibe 1 p3, Xylophone, Marimba p1, BottleBlow p1, R1, R11 and most rhythm keys); the lowest:
+
+  | partial | key | SNR | what it is |
+  |---|---|---|---|
+  | Marimba p3 | 60 | 51.2 dB | short one-shot attack |
+  | R7 (Closed Hat) | 42 | 53.3 | one-shot |
+  | Vibe 1 p1 | 72 | 56.4 | gain 1.999, lag +1 |
+  | Chorale p3, R30 p1 (Open Hat), R28 (Cabasa) | | 58.4–58.8 | noise loops |
+  | R29 (Quijada) p1/p2 | 73 | 59.0–59.6 | |
+  | Pipe Org 2 p2 (pitch envelope), Fretless 2 p1, Violin 2 p1 | | 82.2, 76.9, 73.9 | failed at 0–1.5 dB in the plan's scratch (no TVP) |
+
+  The remaining error is a few LSBs here and there (the first 10 ms of Marimba p3: rms 7 on a peak near 600); not traced. Not covered: synth partials, the TVF, ring modulation, pitch bend and modulation (the TVP takes them, unchecked), Munt built on another libc.
+
+## Dry renders (2026-11-22)
+Our renders set the reverb level to 0, but **Munt's reverb still leaks into them**: the wet stream is not silent. `munt.render(..., dry=True)` takes smf2wav's raw LA32 streams instead (`-w 0 -w 1 -w 2 -w 3`: left/right non-reverb and left/right reverb-dry, big-endian int16) and mixes them as the normal render does without the wet stream (`munt.dry_streams`): each stream doubled and clipped (they are PURE DAC input; the normal render is NICE: `Synth.cpp` `produceLA32Output`), the two of a side summed and clipped (`Analog.cpp`, analogue filter off, gains 1). The raw file stops where the dry streams fall silent, so it is padded to the normal render's length. Cache names end `-dry` (`munt.sound_tag`, `ntpmod.doc_key`).
+- **Verified:** the dry render is the normal one minus the wet stream. The difference is exactly 0 until the reverb starts (18 ms after a drum's onset) and has no component along the dry signal; it is −38 to −61 dB rms re peak.
+- **What the leak is** (2026-11-22, the normal render against the dry one, mono, rms re the note's peak):
+
+  | sound | after 128 ms (normal / dry) | 250–500 ms | last sample above −60 dB (normal / dry) |
+  |---|---|---|---|
+  | Kick (key 36) | −49.4 / silent | −43.3 / silent | 1.92 / 0.13 s |
+  | Snare (38) | −49.4 / −71.0 | −44.2 / silent | 2.19 / 0.13 s |
+  | Rim (37) | −58.3 / silent | −53.7 / silent | 1.41 / 0.06 s |
+  | Closed Hat (42) | −66.1 / silent | −62.0 / silent | 0.73 / 0.12 s |
+  | Tom (45) | −23.1 / −23.1 | −17.9 / −18.0 | 2.28 / 0.75 s |
+  | Open Hat (44) | −37.6 / −37.7 | −37.4 / −37.5 | 1.39 / 0.55 s |
+  | Elec Org 2, 1 s held (after note-off) | −52.8 / −59.3 | −48.8 / −63.2 | 2.74 / 1.41 s |
+  | Pipe Org 2 (after note-off) | −37.6 / −39.4 | −37.8 / −41.8 | 2.90 / 1.60 s |
+  | Trombone 2 (after note-off) | −41.2 / silent | −36.6 / silent | 3.00 / 1.10 s |
+
+  Sounds that ring on (Fantasy, Ice Rain, Tom) barely change: their own tail is louder than the leak. Short drums and released notes lose a tail of 1–2 s at −43 to −54 dB.
+- **Drum lengths:** the sampled length of a drum (to −46 dB of its RMS peak, `mt32bank.sample_drum`) was the reverb's in most cases. Dry, it is 1.1–8× shorter, so a drum's fixed byte budget holds it at a higher rate:
+
+  | drum (bytes) | length normal / dry | rate normal / dry |
+  |---|---|---|
+  | Kick (2048) | 0.903 / 0.129 s | 6000 / 15926 Hz |
+  | Snare (4096) | 0.829 / 0.131 s | 6000 / 26320 |
+  | Rim (1024) | 0.370 / 0.052 | 6000 / 19752 |
+  | Closed Hat (1024) | 0.148 / 0.108 | 6901 / 9490 |
+  | Open Hat (4096) | 0.490 / 0.461 | 8363 / 8883 |
+  | Tom (2048) | 1.408 / 0.751 | 6000 / 6000 |
+  | Cabasa (1024) | 0.257 / 0.072 | 6000 / 14297 |
+  | Claves (512) | 0.311 / 0.062 | 6000 / 8313 |
+  | Bongo (1024) | 0.334 / 0.040 | 6000 / 25924 |
+  | Mute Conga (1024) | 0.508 / 0.063 | 6000 / 16294 |
+  | Conga (2048) | 0.545 / 0.250 | 6000 / 8184 |
+  | Timbale (2048) | 0.778 / 0.347 | 6000 / 6000 |
+  | Agogo (2048) | 0.434 / 0.079 | 6000 / 26058 |
+  | Quijada (2048) | 1.313 / 1.272 | 6000 / 6000 |
+
+  (MIDI Synth's banks: `mt32bank`/`msbank`; NTP cuts its drums its own way, see docs/ninjatrackerplus.md "Dry renders".)
+- **Trials:** MIDI Synth `pairs-dry` (docs/iigs-midisynth.md), NTP `dry-per-song` (docs/ninjatrackerplus.md). Nobody has listened to either (2026-11-22).

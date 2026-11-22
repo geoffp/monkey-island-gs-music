@@ -1361,8 +1361,9 @@ def tuning_report(samples: list[ModSample], played: dict, tables, over: float = 
 
 def doc_key(munt: Munt, program: int) -> int | str:
     """The DOC measure cache's name for a sound: its preset number (as it always was), or
-    what the MT-32 plays (munt.sound_tag) for a custom timbre or a game with a driver set-up."""
-    return program if program < 128 and not munt.setup else munt.sound_tag(program)
+    what the MT-32 plays (munt.sound_tag) for a custom timbre, a game with a driver set-up or
+    dry renders (`dry_render`: the tag ends -dry)."""
+    return program if program < 128 and not munt.setup and not munt.dry else munt.sound_tag(program)
 
 
 def _same_id(sid: str, want: str) -> bool:
@@ -1426,7 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"ntpmod: {len(songs)} songs read, sounds resolved ({time.monotonic() - t0:.0f} s)", flush=True)
     tables = period_tables(args.make_tables)
     munt = Munt(args.smf2wav, args.roms, args.cache, tuple(game.mt32_init),
-                tuple((p, tb.data) for p, tb in sorted(timbres.items())))
+                tuple((p, tb.data) for p, tb in sorted(timbres.items())), dry=bool(cfg.get("dry_render", False)))
     cc7 = cc7_curve(munt)
     print("MT-32 CC7 curve: " + " ".join(f"{int(v)}:{g:.2f}" for v, g in zip(*cc7)))
 

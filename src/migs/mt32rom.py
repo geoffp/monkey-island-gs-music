@@ -27,7 +27,7 @@ CONTROL_ROM_SIZE = 65536
 TIMBRE_SIZE = 246
 COMMON_SIZE = 14
 PARTIAL_SIZE = 58
-PCM_ROM_SAMPLES = 512 * 1024          # MT-32: 1 MB file, 2 bytes a sample
+PCM_ROM_SAMPLES = 256 * 1024          # MT-32: a 512 KB file, 2 bytes a sample
 
 
 @dataclass(frozen=True)
@@ -141,6 +141,7 @@ class PcmWave:
     length: int              # samples
     loop: bool
     pitch: int               # added to the partial's pitch (4096 an octave)
+    no_master_tune: bool = False   # length byte bit 0: master tune doesn't move it (TVP::updatePitch)
 
 
 @dataclass
@@ -187,7 +188,8 @@ class ControlRom:
         out = []
         for i in range(self.map.pcm_count):
             pos, ln, plsb, pmsb = self.data[self.map.pcm_table + 4 * i:self.map.pcm_table + 4 * i + 4]
-            out.append(PcmWave(pos * 0x800, 0x800 << ((ln & 0x70) >> 4), bool(ln & 0x80), pmsb << 8 | plsb))
+            out.append(PcmWave(pos * 0x800, 0x800 << ((ln & 0x70) >> 4), bool(ln & 0x80), pmsb << 8 | plsb,
+                               bool(ln & 1)))
         return out
 
 
@@ -222,12 +224,18 @@ def pcm_linear(log_samples: np.ndarray) -> np.ndarray:
     return np.where(s < 0, -lin, lin)
 
 
-def read_pcm(path: Path) -> np.ndarray:
+def read_pcm_log(path: Path) -> np.ndarray:
+    """The PCM ROM's samples as the LA32 reads them: log words (decode_pcm_rom), int16."""
     raw = path.read_bytes()
     sha = hashlib.sha1(raw).hexdigest()
     if sha not in PCM_ROMS:
         raise ValueError(f"{path}: not the MT-32 PCM ROM (SHA-1 {sha})")
-    return pcm_linear(decode_pcm_rom(raw))
+    return decode_pcm_rom(raw)
+
+
+def read_pcm(path: Path) -> np.ndarray:
+    """The PCM ROM's samples, linear (-1..1)."""
+    return pcm_linear(read_pcm_log(path))
 
 
 def with_partials(timbre: bytes, keep: int) -> bytes:

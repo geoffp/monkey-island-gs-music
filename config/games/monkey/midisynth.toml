@@ -62,6 +62,15 @@ doc_volume = true
 rom_envelope = true
 folder = "Pairs.Detuned"
 
+[profiles.pairs-dry]      # trial: pairs sampled from Munt's LA32 output without the reverb's wet leak (munt.render
+per_song = "pairs"        # dry, docs/mt32-rom.md "Dry renders"): drum and release tails end where the MT-32's own
+dry = true                # sound does, not in a -41 dB reverb tail; level, pan and partial sum as pairs
+thin = true
+stereo = true
+doc_volume = true
+rom_envelope = true
+folder = "Pairs.Dry"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

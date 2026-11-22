@@ -101,15 +101,27 @@ def basic_amp(t: Tva, key: int, velocity: int, part_volume: int = 100, expressio
 
 
 def tva_points(t: Tva, key: int, velocity: int, hold: float | None, sustain: bool = True,
-               seconds: float = 6.0) -> list[tuple[int, float]]:
+               seconds: float = 6.0, part_volume: int = 100, zero_levels_quirk: bool = False,
+               recalc_ticks: list[int] | None = None) -> list[tuple[int, float]]:
     """(sample, amp) breakpoints of one partial's TVA amp for a note held `hold` s (None: never
     released), linear between them; amp 0 is silence, 255 the loudest. Munt's phase machine:
     TVA::reset, nextPhase, startDecay (ignored by a no-sustain timbre, as Part.cpp does), with
-    LA32Ramp's stepping and its interrupt delay."""
+    LA32Ramp's stepping and its interrupt delay. `part_volume`: the part's output level 0-100
+    (Part::setVolume: CC7 * 100 // 127).
+
+    Two details of Munt's that la32pcm needs for a sample-exact partial, off by default (the
+    envelope fits were made without them; docs/mt32-rom.md "LA32 PCM emulation"):
+    - `zero_levels_quirk`: the old MT-32 ROMs' quirkTVAZeroEnvLevels (Synth.cpp OLD_MT32_*):
+      only a zero sustain level makes phase 4 go to 0; a zero level 3 or 2 before it is a ramp to
+      the base amp, not to silence;
+    - `recalc_ticks`: the samples at which the TVP updates the pitch (mt32tvp), each of which
+      calls TVA::recalcSustain. In sustain that ramps (increment 62, about 150 samples a unit)
+      to the true sustain target, so a sustain at the same level as phase 4 (which nextPhase
+      ramps to one unit below, to get an interrupt) comes back up the unit."""
     end = int(seconds * SR)
     off = end if hold is None or not sustain else int(hold * SR)
     key_sub = 0 if t.time_keyfollow == 0 else (key - 60) >> (5 - t.time_keyfollow)
-    base = basic_amp(t, key, velocity)
+    base = basic_amp(t, key, velocity, part_volume)
     lv = t.env_level
     one = 1 << TARGET_SHIFTS
     pts: list[tuple[int, float]] = []
@@ -152,8 +164,11 @@ def tva_points(t: Tva, key: int, velocity: int, hold: float | None, sustain: boo
         new = phase + 1
         if new == PHASE_DEAD:
             break
-        zero = lv[3] == 0 and (new == PHASE_4 or (lv[2] == 0 and (new == PHASE_3 or (lv[1] == 0 and (
-            new == PHASE_2 or (lv[0] == 0 and new == PHASE_ATTACK))))))
+        if zero_levels_quirk:
+            zero = lv[3] == 0 and new == PHASE_4
+        else:
+            zero = lv[3] == 0 and (new == PHASE_4 or (lv[2] == 0 and (new == PHASE_3 or (lv[1] == 0 and (
+                new == PHASE_2 or (lv[0] == 0 and new == PHASE_ATTACK))))))
         idx = phase
         if zero:
             nt = 0
@@ -189,6 +204,15 @@ def tva_points(t: Tva, key: int, velocity: int, hold: float | None, sustain: boo
             else:
                 inc = (0x80 | 127) if nt >= target else 127
         phase, target = new, nt & 0xFF
+        if phase == PHASE_SUSTAIN and recalc_ticks is not None and cur != target << TARGET_SHIFTS:
+            # recalcSustain at the TVP's next pitch update: up at increment 62 (or straight down,
+            # as an ascending ramp from above its target jumps to it), then sustain again
+            k = next((tk for tk in recalc_ticks if tk >= now), None)
+            if k is not None and k < off:
+                pts.append((now, cur / one))
+                now, done = run(k, target, 62, off)
+                if now >= off:
+                    continue
         now, done = run(now, target, inc, off if phase < PHASE_RELEASE else end)
     pts.append((now, cur / one if phase != PHASE_DEAD or now == end else 0.0))
     if phase == PHASE_DEAD:

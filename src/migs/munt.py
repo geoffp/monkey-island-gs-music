@@ -2,8 +2,15 @@
 """Render single MT-32 notes through Munt (mt32emu-smf2wav), cached as WAVs.
 
 Every sampled sound in the project (the MIDI Synth bank, the NTP samples, the loop lab)
-starts here. Renders are dry (reverb off), centred, and cached under a name that encodes
-everything that affects them, so the cache never needs invalidating.
+starts here. Renders have the reverb level at 0, are centred, and are cached under a name
+that encodes everything that affects them, so the cache never needs invalidating.
+
+Reverb level 0 doesn't silence Munt's reverb: its wet output still leaks in, 38-61 dB
+below the note's peak (docs/mt32-rom.md "Dry renders"). `dry=True` takes Munt's LA32 streams instead
+(`smf2wav -w 0 -w 1 -w 2 -w 3`: non-reverb and reverb-dry, left and right) and mixes them as
+the normal render does (NICE DAC input: each stream doubled and clipped, then summed), so a dry
+render is the normal one minus the wet stream, sample for sample. Dry renders are cached under
+names ending `-dry`.
 
 Munt quirk: smf2wav drops leading silence, so a note scheduled at 0.5 s starts at 0.0 s in
 the WAV and its note-off is at onset + hold (docs/iigs-midisynth.md).
@@ -77,17 +84,19 @@ def sound_tag(program: int | None, setup: tuple[bytes, ...] = (), timbre: bytes 
 
 def render(smf2wav: Path, roms: Path, cache: Path, *, program: int | None, key: int,
            hold: float, velocity: int = 100, volume: int = 100, setup: tuple[bytes, ...] = (),
-           timbre: bytes | None = None, pan: int = 64, stereo: bool = False) -> np.ndarray:
+           timbre: bytes | None = None, pan: int = 64, stereo: bool = False, dry: bool = False) -> np.ndarray:
     """Render one note (melodic `program` on part 1, or rhythm `key` if program is None),
     held `hold` s at channel volume (CC7) `volume`. Mono float in [-1, 1) at SR. `setup`: the
     game's MT-32 driver start-up SysEx, sent first; `timbre`: a custom timbre (246 bytes) for
     part 1, played instead of a preset. `pan`: the part's CC10 (MT-32 sense, 127 = left);
-    `stereo`: return the (n, 2) left/right render instead of their mean."""
+    `stereo`: return the (n, 2) left/right render instead of their mean. `dry`: without the
+    reverb's wet output (dry_streams)."""
     if program is not None and program >= 128 and timbre is None:
         raise ValueError(f"program {program} is a custom timbre, and no timbre data was given")
     tag = f"{sound_tag(program, setup, timbre)}-k{key}-h{hold}-v{velocity}"
     tag += f"-c{volume}" if volume != 100 else ""
     tag += f"-n{pan}" if pan != 64 else ""
+    tag += "-dry" if dry else ""
     wav = cache / f"{tag}.wav"
     if not wav.exists():
         cache.mkdir(parents=True, exist_ok=True)
@@ -95,8 +104,18 @@ def render(smf2wav: Path, roms: Path, cache: Path, *, program: int | None, key: 
         part = cache / f"{tag}.{os.getpid()}.part.wav"  # renamed when complete: an interrupted
         try:                                            # render never poisons the cache
             _note_file(program, key, hold, velocity, volume, setup, timbre, pan).save(mid)
-            subprocess.run([str(smf2wav), "--quiet", "-m", str(roms), "-f", "-o", str(part), str(mid)],
-                           check=True, stdout=subprocess.DEVNULL)
+            if dry:
+                raw = part.with_suffix(".raw")
+                try:
+                    subprocess.run([str(smf2wav), "--quiet", "-m", str(roms), "-f", "-o", str(raw),
+                                    *(a for w in DRY_STREAMS for a in ("-w", str(w))), str(mid)],
+                                   check=True, stdout=subprocess.DEVNULL)
+                    wavfile.write(part, SR, dry_streams(raw.read_bytes(), int((hold + _TAIL_S) * SR)))
+                finally:
+                    raw.unlink(missing_ok=True)
+            else:
+                subprocess.run([str(smf2wav), "--quiet", "-m", str(roms), "-f", "-o", str(part), str(mid)],
+                               check=True, stdout=subprocess.DEVNULL)
             os.replace(part, wav)
         finally:                                        # nor leaves per-process files behind
             mid.unlink(missing_ok=True)
@@ -110,22 +129,48 @@ def render(smf2wav: Path, roms: Path, cache: Path, *, program: int | None, key: 
     return x.mean(axis=1) if x.ndim == 2 else x
 
 
+DRY_STREAMS = (0, 1, 2, 3)      # smf2wav -w: LA32 left/right non-reverb, left/right reverb dry
+
+
+def _clip16(x: np.ndarray) -> np.ndarray:
+    return np.clip(x, -32768, 32767)
+
+
+def dry_streams(raw: bytes, length: int = 0) -> np.ndarray:
+    """smf2wav's raw DRY_STREAMS (big-endian int16, interleaved) as the (n, 2) int16 left/right
+    the normal render would give without the reverb's wet output. Raw streams are PURE DAC
+    input; the normal render is NICE (Synth.cpp produceLA32Output: each stream doubled and
+    clipped), summed with the wet stream (Analog.cpp, analogue filter off, gains 1) and clipped.
+    smf2wav stops the raw file where the dry streams fall silent, so it is padded with silence
+    to at least `length` frames (the MIDI file's end: a normal render runs at least that long),
+    so that callers find the same note-off and tail as in a normal render."""
+    x = np.frombuffer(raw, dtype=">i2").astype(np.int32).reshape(-1, len(DRY_STREAMS))
+    x = np.pad(x, ((0, max(0, length - len(x))), (0, 0)))
+    left = _clip16(_clip16(2 * x[:, 0]) + _clip16(2 * x[:, 2]))
+    right = _clip16(_clip16(2 * x[:, 1]) + _clip16(2 * x[:, 3]))
+    return np.stack([left, right], axis=1).astype(np.int16)
+
+
 class Munt(NamedTuple):
     """Where Munt and its inputs live, and the game's MT-32 set-up: its driver's start-up
-    SysEx and its custom timbres (id -> 246 bytes). Hashable, so renders can be cached."""
+    SysEx and its custom timbres (id -> 246 bytes). Hashable, so renders can be cached.
+    `dry`: every render without the reverb's wet output (render(dry=True); NTP `dry_render`)."""
     smf2wav: Path
     roms: Path
     cache: Path
     setup: tuple[bytes, ...] = ()
     timbres: tuple[tuple[int, bytes], ...] = ()
+    dry: bool = False
 
     def timbre(self, program: int | None) -> bytes | None:
         return dict(self.timbres).get(program) if program is not None and program >= 128 else None
 
     def sound_tag(self, program: int | None) -> str:
-        return sound_tag(program, self.setup, self.timbre(program))
+        """What a render plays, as a cache name (sound_tag), `-dry` if renders are dry: the
+        DOC measure caches (build/cache/docsim*.json) are keyed by it."""
+        return sound_tag(program, self.setup, self.timbre(program)) + ("-dry" if self.dry else "")
 
     def render(self, *, program: int | None, key: int, hold: float, velocity: int = 100,
                volume: int = 100) -> np.ndarray:
         return render(self.smf2wav, self.roms, self.cache, program=program, key=key, hold=hold,
-                      velocity=velocity, volume=volume, setup=self.setup, timbre=self.timbre(program))
+                      velocity=velocity, volume=volume, setup=self.setup, timbre=self.timbre(program), dry=self.dry)
