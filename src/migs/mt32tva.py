@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The MT-32's amplitude envelopes (TVA) straight from the control ROM's timbre data, and a
-MIDI Synth EnvelopeRec fitted to them (msbank `--rom-envelope`, profile `pairs-rom-env`).
+MIDI Synth EnvelopeRec fitted to them (msbank `--rom-envelope`, every per-song profile).
 
 The TVA model is Munt's (vendor/munt/src/mt32emu/src, munt_2_8_3), ported integer for integer:
 - TVA.cpp: `calcBasicAmp` (the base amp a partial's envelope levels add to), the bias,

@@ -16,7 +16,7 @@ Two instrument designs (`--design`), so they can be heard side by side:
   its own measured pitch, so partials the MT-32 detunes against each other (often +-5 cents)
   beat on the IIGS too, from short loops.
 
-`--rom-envelope` (trial profile `pairs-rom-env`): each generator's envelope comes from the
+`--rom-envelope` (on every per-song profile): each generator's envelope comes from the
 MT-32's own TVA data for its partials (mt32tva.py: Munt's envelope rules run on the control
 ROM's timbre, times the PCM ROM sample's own contour), not from the render's loudness.
 
