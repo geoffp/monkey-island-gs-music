@@ -150,6 +150,9 @@ sets_take_zones = true       # a movement set that doesn't fit may take back the
                              # they are worth less than it and every set already bought stays (trial zones-per-song,
                              # 2026-11-17, MI165/MI168 trombones: "the movement really improves things", the zones
                              # not missed)
+layers = [{ program = 41, partial = 2, bytes = 1024 }]   # Ice Rain's gliding PCM partial (ROM wave 106) as a
+                             # second note: its ROM loop slid row by row, the other partials as the pad sample
+                             # (src/migs/ntplayers.py; trial layers-per-song, heard 2026-11-22: "Sounds great!")
 [modes.inst-shared]
 base = "shared"
 
@@ -225,12 +228,3 @@ long_shot_range_db = 50.0    # a long one-shot holds the sound until it stays th
 docsim2_fine_weight = 1.0    # decaying sounds: compare 0.15 s blocks through the decay (a slide the 0.6-1.5 s
                              # segment averages away)
 
-# Trial (2026-11-22): a timbre whose PCM partial glides (Ice Rain, program 41: partial 3, ROM
-# wave 106 falling 8 semitones in 2 s) plays as two notes: the pad (the other partials, sampled
-# and planned as the sound) and the partial's ROM loop on a 1-oscillator track, its rows taking
-# turns at a volume and a 1xy/2xy pitch slide (src/migs/ntplayers.py; docs/ninjatrackerplus.md
-# "Layered sounds"). Modelled on MI162: -1.8 dB (docsim2) for 4 more pages, against +2.5 for the
-# 512 B loop and -3.3 for a 16 KB one-shot (54 more pages).
-[modes.layers-per-song]
-base = "inst-per-song"
-layers = [{ program = 41, partial = 2, bytes = 1024 }]   # partial: 0-3; bytes: the ROM loop's stored size

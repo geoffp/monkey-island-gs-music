@@ -1,4 +1,4 @@
-"""Layered sounds (`layers`, trial `layers-per-song`; docs/ninjatrackerplus.md "Layered sounds").
+"""Layered sounds (`layers`: MI1's `inst-per-song` since 2026-11-22; docs/ninjatrackerplus.md "Layered sounds").
 
 A timbre whose PCM partial glides under a pitch envelope (Ice Rain: a looped PCM wave falling
 8 semitones over 2 s) can't be one NTP sample: a loop freezes the glide, and a one-shot long
