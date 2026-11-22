@@ -224,3 +224,13 @@ long_shot_range_db = 50.0    # a long one-shot holds the sound until it stays th
                              # stored flat and its decay played by row volumes (no 8-bit floor)
 docsim2_fine_weight = 1.0    # decaying sounds: compare 0.15 s blocks through the decay (a slide the 0.6-1.5 s
                              # segment averages away)
+
+# Trial (2026-11-22): a timbre whose PCM partial glides (Ice Rain, program 41: partial 3, ROM
+# wave 106 falling 8 semitones in 2 s) plays as two notes: the pad (the other partials, sampled
+# and planned as the sound) and the partial's ROM loop on a 1-oscillator track, its rows taking
+# turns at a volume and a 1xy/2xy pitch slide (src/migs/ntplayers.py; docs/ninjatrackerplus.md
+# "Layered sounds"). Modelled on MI162: -1.8 dB (docsim2) for 4 more pages, against +2.5 for the
+# 512 B loop and -3.3 for a 16 KB one-shot (54 more pages).
+[modes.layers-per-song]
+base = "inst-per-song"
+layers = [{ program = 41, partial = 2, bytes = 1024 }]   # partial: 0-3; bytes: the ROM loop's stored size

@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, docram, docsim2, docvolume, games, pitchplan, slotpool, sounds
+from . import audio, docram, docsim2, docvolume, games, mt32rom, ntplayers, pitchplan, slotpool, sounds
 from .docsim import NoteError, key_hz
 from .imuse import read_timbres
 from .modfile import mod_file
@@ -1311,17 +1311,24 @@ def _build_song_quiet(job: SongJob) -> tuple[object, str | None]:
     song, song_cfg, spec, cfg, shared, last_page, tables, munt, cc7, out_dir, game = job   # (SongJob)
     name = f"{game.prefix}{song.sid}"
     reserve = 255 - last_page
+    layers = [la for la in ntplayers.layers_of(cfg) if not shared and any(
+        n.channel != RHYTHM and program_of(n, song.programs) == la.program for n in song.notes)]
     if shared:
         samples, programs, drums = shared
     else:
-        samples, programs, drums = sample_set(spec, cfg, [(song.notes, song.programs)], last_page, tables, munt,
-                                              log=lambda line: print(f"{name}{line}"))
+        layer_pages = sum(ntp_block(la.nbytes) for la in layers) // 256    # the layers' loops, planned around
+        samples, programs, drums = sample_set(spec, cfg, [(song.notes, song.programs)], last_page - layer_pages,
+                                              tables, munt, log=lambda line: print(f"{name}{line}"))
         if bad := loop_problems(samples, cfg):
             return None, f"{name}: loops fail the tremolo/buzz check: " + "; ".join(bad)
         print(f"{name}: {len(samples)} samples, DOC {ntp_doc_pages(samples, last_page)}/256 pages "
               f"(reserve {reserve}); loops {loop_summary(samples, cfg)}")
         print(f"{name}: rates (Hz) {rate_summary(samples)}")
+    if layers:
+        samples, song_cfg = _with_layers(layers, song, samples, programs, song_cfg, tables, munt, name)
     grid, patterns, rep = plan_tracks(song.path, samples, programs, drums, cfg, song_cfg, cc7)
+    if layers:
+        print(f"{name}: layers {rep.layered} notes placed, {rep.layer_dropped} without a track")
     if line := tuning_report(samples, rep.played, tables):
         print(f"{name}: {line}")
     if ntp_oscillators([2 if k == "melodic" else 1 for k in rep.track_kinds]) is None:
@@ -1330,6 +1337,28 @@ def _build_song_quiet(job: SongJob) -> tuple[object, str | None]:
     (out_dir / game.song_file(song.sid, "mod")).write_bytes(
         mod_file(game.song_title(song.sid), samples, grid, patterns, tables, vmap))
     return rep, None
+
+
+def _with_layers(layers: list, song: _Song, samples: list[ModSample], programs: dict, song_cfg: dict, tables,
+                 munt: Munt, name: str) -> tuple[list[ModSample], dict]:
+    """`layers` (ntplayers): the samples with each layer's loop added, and the song settings
+    with every layered note's second note (`layer_notes`, read by ntpsong.convert_song)."""
+    ctrl = mt32rom.read_control(munt.roms / "MT32_Control.ROM")
+    pcm = mt32rom.read_pcm(munt.roms / "mt32_pcm.rom")
+    samples, notes = list(samples), {}
+    for la in layers:
+        if len(samples) >= MAX_SAMPLES:
+            print(f"{name}: layers: no sample slot left for program {la.program}'s layer")
+            continue
+        si = sample_for(programs, la.program, 60)
+        src = ntplayers.source(la, ctrl, pcm, (samples[si].name if si is not None else f"P{la.program}")[:16] + " layer")
+        samples.append(src.sample)
+        for n in song.notes:
+            if n.channel != RHYTHM and program_of(n, song.programs) == la.program:
+                notes[(n.t, n.channel, n.key)] = (len(samples) - 1, src.data_rms,
+                                                  ntplayers.note_layer(src, munt, n.key, n.vel, n.off - n.t), tables[0])
+        print(f"{name}: layer {src.sample.name!r}: {la.nbytes} B loop for {sum(1 for v in notes.values() if v[0] == len(samples) - 1)} notes")
+    return samples, {**song_cfg, "layer_notes": notes}
 
 
 def note_cents(s: ModSample, note: int, key: int, tables) -> float:
@@ -1428,6 +1457,8 @@ def main(argv: list[str] | None = None) -> int:
     tables = period_tables(args.make_tables)
     munt = Munt(args.smf2wav, args.roms, args.cache, tuple(game.mt32_init),
                 tuple((p, tb.data) for p, tb in sorted(timbres.items())), dry=bool(cfg.get("dry_render", False)))
+    if layers := ntplayers.layers_of(cfg):          # the layered programs render as their pads
+        munt = ntplayers.layered_munt(munt, mt32rom.read_control(args.roms / "MT32_Control.ROM"), layers)
     cc7 = cc7_curve(munt)
     print("MT-32 CC7 curve: " + " ".join(f"{int(v)}:{g:.2f}" for v, g in zip(*cc7)))
 

@@ -163,7 +163,9 @@ class Munt(NamedTuple):
     dry: bool = False
 
     def timbre(self, program: int | None) -> bytes | None:
-        return dict(self.timbres).get(program) if program is not None and program >= 128 else None
+        """The timbre data `program` plays as: a custom timbre (>= 128), or one standing in for a
+        preset (ntplayers.layered_munt: a layered preset's pad); None for a preset as it is."""
+        return dict(self.timbres).get(program) if program is not None else None
 
     def sound_tag(self, program: int | None) -> str:
         """What a render plays, as a cache name (sound_tag), `-dry` if renders are dry: the

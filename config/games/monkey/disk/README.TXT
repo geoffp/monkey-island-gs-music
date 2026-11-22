@@ -30,6 +30,10 @@ SHOT.PER.SONG  As INST.PER.SONG, but a decaying sound whose tone
                changes as it fades may be stored whole, as one long
                sample, instead of an attack and a loop. A trial.
 
+LAYERS.PER.SONG As INST.PER.SONG, but Ice Rain plays as two notes:
+               its pad as a sample, and the falling "rain" tone as
+               a short loop slid down in pitch row by row. A trial.
+
 These files' volumes are set for a real IIGS. The real sound chip
 plays quiet volumes far quieter than emulators do, so soft parts
 nearly vanish; the volumes here are raised to bring them back to the

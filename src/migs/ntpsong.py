@@ -28,7 +28,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import docvolume, ro
+from . import docvolume, ntplayers, ro
 from .audio import rms
 from .mt32 import RHYTHM_CHANNEL as RHYTHM
 from .ntpsamples import NOTES, ModSample
@@ -233,6 +233,8 @@ class Report:
     track_kinds: list = field(default_factory=list)   # "melodic" (2 oscillators) / "drum" (1), in MOD order
     sample_volumes: dict = field(default_factory=dict)  # sample index -> note-on volumes in this song
     dropped_by: dict = field(default_factory=dict)      # sound name -> notes dropped for lack of oscillators
+    layered: int = 0            # `layers`: second notes placed (ntplayers)
+    layer_dropped: int = 0      # `layers`: second notes with no track
     halted: int = 0             # releases ended with the silent "rest" one-shot
     ghost_halts: int = 0        # halt_before_delayed: a still-sounding track halted the row before
     ghost_moves: int = 0        # ... or, with no free row there, the delayed note moved onto a row
@@ -765,6 +767,28 @@ class _Arranger:
             self.rep.halted += 1
         return last
 
+    def place_layer(self, lay: tuple, n: Note, r: int, d: int, timing: _Timing, gain: float, ref: float) -> None:
+        """A layered note's second note (`layers`, ntplayers): the layer's loop on a 1-oscillator
+        track from row r (delayed d ticks, as the pad), then its volume and slide rows."""
+        si, data_rms, nl, periods = lay
+        note, cells = ntplayers.row_plan(nl, data_rms, gain, ref, timing.row_s, timing.speed, d, periods)
+        tr = self.choose_track(self.samples[si], si, "drum", r)
+        if tr is None:
+            self.rep.layer_dropped += 1
+            return
+        c = self.grid.get(tr, r)
+        c[NOTE], c[INST] = note + 1, si + 1
+        c[FX], c[PARAM] = (FX_EXTENDED, NOTE_DELAY | d) if d else cells[0]
+        last = r
+        for k, (eff, par) in enumerate(cells[1:], 1):
+            if eff >= 0 and self.grid.free(tr, r + k):
+                self.grid.set_effect(tr, r + k, eff, par)
+            last = r + k
+        t = self.tracks[tr]
+        t.inst, t.chan, t.busy = si + 1, n.channel, last
+        t.off = max(r + 1, min(timing.place(n.off)[0], last))      # stealable from its release on
+        self.rep.layered += 1
+
     # --- finishing
 
     def seam(self, start_row: int, end_row: int) -> None:
@@ -807,6 +831,10 @@ class _Arranger:
                     and not cells.get(end_row - 1, CELL_EMPTY)[0]:
                 c = self.grid.get(tr, end_row - 1)
                 self.put_rest(c, mute=True)
+                self.rep.loop_halted += 1
+            elif stuck and self.tracks[tr].inst and self.samples[self.tracks[tr].inst - 1].loop_len \
+                    and self.grid.effect_free(tr, end_row - 1):
+                self.grid.set_effect(tr, end_row - 1, FX_VOLUME, 0)    # a looping layer (`layers`) on a 1-oscillator track
                 self.rep.loop_halted += 1
 
     def _overwritable(self, row: int) -> int | None:
@@ -998,6 +1026,7 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
         rep.tempo_map = len(tmap)
     rep.tempo, rep.speed, rep.row_ms = timing.tempo, timing.speed, timing.row_s * 1000
     arr = _Arranger(samples, cfg, song_cfg, rep)
+    layer_notes = song_cfg.get("layer_notes")        # `layers` (ntplayers): (t, channel, key) -> (sample, data RMS, NoteLayer)
 
     # Loudness of a note as the MT-32 plays it: sample peak x velocity response x CC7 curve.
     # The song is normalised so its loudest moment (99.5th percentile over notes, including
@@ -1153,6 +1182,8 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
         else:
             last = arr.write_envelope(tr, s, n, r, vf, timing, hyst, max_rise_db)
         track.busy = last
+        if layer_notes and (lay := layer_notes.get((n.t, n.channel, n.key))):
+            arr.place_layer(lay, n, r, d, timing, float(np.interp(n.volume, *cc7)) if cc7 is not None else 1.0, ref)
 
     rep.timing_err_ms = 1000 * err_sum / max(1, rep.notes - rep.dropped)
     patterns = arr.finish(timing, end, loop)

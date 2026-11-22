@@ -45,7 +45,10 @@ def test_monkey_islands_readme_comes_out_as_it_was_written_by_hand(tmp_path):
                "the instrument does.\n\n")   # dry renders, the default since 2026-11-22
     trials = ("SHOT.PER.SONG  As INST.PER.SONG, but a decaying sound whose tone\n"
               "               changes as it fades may be stored whole, as one long\n"
-              "               sample, instead of an attack and a loop. A trial.\n\n")
+              "               sample, instead of an attack and a loop. A trial.\n\n"
+              "LAYERS.PER.SONG As INST.PER.SONG, but Ice Rain plays as two notes:\n"   # trial, 2026-11-22
+              "               its pad as a sample, and the falling \"rain\" tone as\n"
+              "               a short loop slid down in pitch row by row. A trial.\n\n")
     want = (old.stdout.replace(*shared).replace("The file names (", loops + "The file names (")
             .replace("and coarser.\n\n", "and coarser.\n\n" + trials + real_gs, 1)
             .replace("built two ways:", "built in several ways:"))

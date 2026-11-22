@@ -115,15 +115,21 @@ class _Voice:
     step: float = 0.0
     volume: int = 0
     slide: int = 0                                  # Axy this row: volume change per tick after the first
+    period: float = 0.0                             # the period playing (1xy/2xy move it)
+    porta: int = 0                                  # 1xy/2xy this row: period change per tick after the first
     on: bool = False
     pending: tuple | None = field(default=None)     # (tick, period, inst) of a delayed note
 
 
-def _step(mod: Mod, inst: int, period: int, note_of: dict[int, int], tables) -> float:
+def _period(mod: Mod, inst: int, period: int, note_of: dict[int, int], tables) -> int:
     s = mod.samples[inst - 1]
     idx = note_of.get(period)
-    p = tables[s.finetune][idx] if idx is not None else period
-    return PAL / p / DOC_RATE
+    return tables[s.finetune][idx] if idx is not None else period
+
+
+# NTP's slides move a pointer into freq_finetune, whose entry i is period 1814 - i, clamped
+# at max_finetune_ptr (entry 1787: period 27) (docs/ntp-effects.md)
+PERIOD_MIN, PERIOD_MAX = 27, 1814
 
 
 def doc_blocks(mod: Mod, tables, gains: np.ndarray, tail_s: float = 1.0, max_s: float = 600.0):
@@ -139,7 +145,8 @@ def doc_blocks(mod: Mod, tables, gains: np.ndarray, tail_s: float = 1.0, max_s: 
             v.inst = inst
         if period and v.inst and mod.samples[v.inst - 1].data.size:
             v.sample, v.pos, v.on = mod.samples[v.inst - 1], 0.0, True
-            v.step = _step(mod, v.inst, period, note_of, tables)
+            v.period = _period(mod, v.inst, period, note_of, tables)
+            v.step = PAL / v.period / DOC_RATE
 
     def play(n: int) -> np.ndarray:
         buf = np.zeros((n, 2))
@@ -186,6 +193,7 @@ def doc_blocks(mod: Mod, tables, gains: np.ndarray, tail_s: float = 1.0, max_s: 
                 trigger(v, period, inst)
             # Axy: as NTP's setup_volslide, y down if x is 0, else x up (y ignored); this row only
             v.slide = (-par if par < 0x10 else par >> 4) if eff == 0xA else 0
+            v.porta = -par if eff == 0x1 else par if eff == 0x2 else 0       # 1xy up (period down), 2xy down
             if eff == 0xC:
                 v.volume = min(par, 64)
             elif eff == 0xF:
@@ -203,6 +211,9 @@ def doc_blocks(mod: Mod, tables, gains: np.ndarray, tail_s: float = 1.0, max_s: 
             for v in voices:
                 if tick and v.slide:
                     v.volume = max(0, min(64, v.volume + v.slide))
+                if tick and v.porta and v.period:
+                    v.period = max(PERIOD_MIN, min(PERIOD_MAX, v.period + v.porta))
+                    v.step = PAL / v.period / DOC_RATE
                 if v.pending and v.pending[0] == tick:
                     _, period, inst = v.pending
                     if inst:
