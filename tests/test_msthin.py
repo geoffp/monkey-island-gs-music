@@ -197,3 +197,10 @@ def test_midi_synths_lag_never_drops_a_note_or_ends_a_held_one():
     items += [on(479, 70, slot=2), off(480, 70, slot=2), on(481, 72, slot=1), off(960, 72, slot=1)]
     s, rep = thin(seq(items), bank())
     assert 72 in keys_kept(s) and 70 in keys_kept(s) and not rep.dropped and not rep.held_cut
+
+
+def test_a_zero_length_note_in_a_chord_part_is_kept_in_order():
+    # MI151's organ plays key 62 on and off at one tick, alone, in a part of chords
+    items = [on(0, 60), on(0, 64), off(200, 60), off(200, 64), on(300, 62), off(300, 62)]
+    s, _ = thin(seq(items), bank())
+    assert [(i.time, i.status & 0xF0, i.data[0]) for i in s.items if i.data[0] == 62] == [(300, 0x90, 62), (300, 0x80, 62)]

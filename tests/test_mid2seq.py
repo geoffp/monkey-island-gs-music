@@ -107,3 +107,27 @@ def test_a_generated_map_file_is_read_from_the_games_build_dir(tmp_path):
            "programs": {"1": 3}}
     b = BankMap.from_config("X", cfg, tmp_path)
     assert b.programs == {1: 3, 9: 2} and b.drums == {36: [0, 40]}
+
+
+def test_a_zero_length_note_keeps_its_note_off_after_its_note_on():
+    """MI151's organ plays key 62 on and off at one tick (1942). Its note-off must not jump
+    ahead of its note-on: it would end nothing, the note would hold to the key's next
+    note-off, and every later note of the key would end one note late, the last never."""
+    mf = mido.MidiFile(ticks_per_beat=120)
+    mf.tracks.append(mido.MidiTrack([
+        mido.Message("note_on", channel=1, note=62, velocity=90, time=100),
+        mido.Message("note_off", channel=1, note=62, velocity=64, time=0),     # zero length
+        mido.Message("note_on", channel=1, note=62, velocity=90, time=50),
+        mido.Message("note_off", channel=1, note=62, velocity=64, time=10),
+        mido.Message("note_on", channel=1, note=62, velocity=90, time=20),
+        mido.Message("note_on", channel=1, note=64, velocity=90, time=0),
+        mido.Message("note_on", channel=1, note=62, velocity=90, time=30),     # re-hit at 210, the
+        mido.Message("note_off", channel=1, note=62, velocity=64, time=0),     # old note's off after
+        mido.Message("note_off", channel=1, note=62, velocity=64, time=20),
+        mido.Message("note_off", channel=1, note=64, velocity=64, time=0),
+    ]))
+    seq, _ = convert(mf, BANK)
+    notes = [(i.time, i.status & 0xF0, i.data[0]) for i in seq.items if i.status & 0xE0 == 0x80]
+    assert notes == [(100, 0x90, 62), (100, 0x80, 62), (150, 0x90, 62), (160, 0x80, 62),
+                     (180, 0x90, 62), (180, 0x90, 64), (210, 0x80, 62), (210, 0x90, 62),
+                     (230, 0x80, 62), (230, 0x80, 64)]

@@ -184,7 +184,7 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
                 n.role = "line"
             continue
         for n in ns:
-            keys = [m.key for m in ns if m.on <= n.on < off(m)]
+            keys = [m.key for m in ns if m is n or m.on <= n.on < off(m)]     # n: even if zero length
             n.role = ("top" if len(keys) == 1 or n.key == max(keys)
                       else "bottom" if n.key == min(keys) else "inner")
 
@@ -298,6 +298,8 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
 
     drop_i = {i for n in notes if n.dropped for i in (n.on_i, n.off_i) if i is not None}
     moved = {n.off_i: n for n in notes if not n.dropped and n.new_off is not None and n.off_i is not None}
+    # a zero-length note's note-off stays after its note-on (moved ones never are zero length)
+    zero = {n.off_i for n in notes if n.off_i is not None and n.off == n.on}
     items: list[tuple[int, int, float, SeqItem]] = []
     for i, it in enumerate(seq.items):
         if i in drop_i:
@@ -305,7 +307,7 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
         if i in moved:              # note-offs go before anything else at their tick
             items.append((moved[i].new_off, 0, i, SeqItem(it.track, moved[i].new_off, it.status, it.data)))
         else:
-            items.append((it.time, 0 if it.status & 0xF0 == 0x80 else 1, i, it))
+            items.append((it.time, 0 if it.status & 0xF0 == 0x80 and i not in zero else 1, i, it))
     for n in notes:                 # notes never released that now end
         if not n.dropped and n.new_off is not None and n.off_i is None:
             items.append((n.new_off, 0, math.inf, SeqItem(seq.items[n.on_i].track, n.new_off, 0x80 | n.slot,

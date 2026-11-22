@@ -168,9 +168,41 @@ def _gate_drums(events: Iterable[tuple[int, int, mido.Message]], gate: int) -> l
         for on, nxt in zip(ons, [*ons[1:], None]):
             off = on.tick + gate if nxt is None else min(on.tick + gate, nxt.tick)
             out.append(Timed(off, on.track, mido.Message("note_off", channel=RHYTHM_CHANNEL, note=note)))
-    # stable sort; at equal times put note-offs first so a re-hit isn't cut by its own release
-    out.sort(key=lambda e: (e.tick, e.msg.type != "note_off"))
-    return out
+    return _offs_first(out)
+
+
+def _offs_first(events: list[Timed]) -> list[Timed]:
+    """Stable sort by tick; at equal ticks a note-off that ends a note sounding from an earlier
+    tick goes first, so a re-hit isn't cut by its own release. A note-off of a note that starts
+    at its own tick (zero length: MI151 has one at tick 1942, MI152 two, MI167 and MI168 one)
+    stays after its note-on: put first, it would end nothing, and the note would hold until the
+    key's next note-off, every later note of that key one note late and the last never ending."""
+    events = sorted(events, key=lambda e: e.tick)
+    sounding: Counter = Counter()                   # (channel, key) -> notes on before this tick
+    rank: list[int] = []
+    i = 0
+    while i < len(events):
+        j = i
+        while j < len(events) and events[j].tick == events[i].tick:
+            j += 1
+        left = Counter(sounding)                    # earlier notes this tick's note-offs may end
+        for e in events[i:j]:
+            m = e.msg
+            if not _is_note(m):
+                rank.append(1)
+                continue
+            k = (m.channel, m.note)
+            if _is_note_on(m):
+                rank.append(1)
+                sounding[k] += 1
+            else:
+                rank.append(0 if left[k] > 0 else 1)
+                left[k] -= 1
+                if sounding[k] > 0:
+                    sounding[k] -= 1
+        i = j
+    order = sorted(range(len(events)), key=lambda n: (events[n].tick, rank[n]))
+    return [events[n] for n in order]
 
 
 def _assign_slots(events: list[Timed], bank: BankMap, overrides: dict[int, int], rep: Report) -> None:
