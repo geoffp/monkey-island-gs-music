@@ -85,6 +85,16 @@ def test_steadiness_separates_sustained_from_decaying():
     assert smp.is_steady(organ, a, off, 0.4) and not smp.is_steady(bell, a, off, 0.4)
 
 
+def test_a_sound_silent_before_its_sustain_is_not_steady():
+    """A dry render's short hit is digital silence through the sustain window: a flat line at
+    the log's floor, which the trend alone read as steady (MI160's Xylophone, dry_render)."""
+    sr = munt.SR
+    t = np.arange(int(2.6 * sr)) / sr
+    a, off = int(0.1 * sr), int(2.1 * sr)
+    hit = np.sin(2 * np.pi * 220 * t) * np.exp(-t / 0.03) * (t < 0.3)
+    assert not smp.is_steady(audio.rms_envelope(hit), a, off, 0.4)
+
+
 def test_smooth_matches_the_direct_moving_average():
     rng = np.random.default_rng(3)
     for length, n in ((1000, 7), (1000, 8), (5000, 801)):

@@ -490,7 +490,8 @@ def sustain_contour(env: np.ndarray, held: int, win_s: float) -> np.ndarray:
     return np.concatenate([out, np.full(max(0, len(env) - held), out[-1] if len(out) else 1.0)])
 
 
-def is_steady(env: np.ndarray, a: int, off: int, sustain_s: float, max_drop_db: float = 6.0) -> bool:
+def is_steady(env: np.ndarray, a: int, off: int, sustain_s: float, max_drop_db: float = 6.0,
+              floor_lsb: float = 1.5) -> bool:
     """True if the sound holds its level from the sustain start to note-off (organs, strings,
     winds). Decaying sounds (marimba, bass, vibes) keep the short averaged loop: a raw
     multi-cycle loop would bake the decay in and pump on every pass.
@@ -498,9 +499,17 @@ def is_steady(env: np.ndarray, a: int, off: int, sustain_s: float, max_drop_db: 
     Judged by the level's trend (least-squares line through the dB envelope), not its range:
     the MT-32 organ's rotary wobble swings +-10 dB at every key, so a range test passed or
     failed by where the wobble fell (Elec Organ steady at keys 60-64, not at 40-58). Measured
-    trend drops: decaying sounds 10-50 dB, steady ones within +-5 dB, at every key +-12."""
+    trend drops: decaying sounds 10-50 dB, steady ones within +-5 dB, at every key +-12.
+
+    A sound already below the 8-bit floor (`floor_lsb` of 127 re its peak, as floor_time) over
+    the window's last 0.1 s has decayed, whatever the trend: a dry render (NTP `dry_render`)
+    is digital silence after a short decay, a flat line at the log's floor, and read steady
+    the Xylophone (dead by 0.4 s) lost its one-shot for a loop (2026-11-22)."""
     i0, i1 = a + int(sustain_s * SR), off - int(0.15 * SR)
     if i1 - i0 < 2:
+        return False
+    peak = float(np.max(env[a:off])) if off > a else 0.0
+    if float(np.mean(env[max(i0, i1 - int(0.1 * SR)):i1])) <= peak * floor_lsb / 127:
         return False
     y = 20 * np.log10(np.maximum(env[i0:i1], 1e-9))
     t = np.arange(len(y)) / SR

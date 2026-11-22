@@ -362,3 +362,8 @@ after the user's verdict on `pairs-detuned`; 2a if OscConfig 1 checks out on the
 3. **Is the MIDI Synth aside worth stages 1–2?** NTP is the target, and it gets only 0b from this.
 4. **Dry references:** if 0b is tried, should docsim2's Munt references (and the `best` profile's
    scores) switch to dry renders too? Otherwise the measure rewards the reverb leak.
+   *2026-11-22:* `dry-per-song` uses dry references (they come from the same renders), and
+   docsim2 prices against them without an artefact: measured on MI153/160/162, where a dry
+   reference's late segment is silent the built sound is too (docs/ninjatrackerplus.md "Dry
+   renders"). The one bad change, the Xylophone's lost one-shot, was `is_steady` reading digital
+   silence as steady (fixed).
