@@ -30,17 +30,9 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # and rom_loops = true (a pairs generator that is one looped PCM wave plays the ROM's own exact period, src/migs/msrompcm.py;
 # in MI1 only MI153's Pipe Org 2; `single` designs ignore it).
 # Per-song banks (src/migs/msbank.py, `just msbanks`): each song gets its own MInnn.BNK/.WAV
-# with only its sounds, one slot per MT-32 program. Instrument designs side by side:
-[profiles.song]           # generator 1 plays the whole MT-32 sound, generator 2 is silent
-per_song = "single"
-thin = true
-stereo = true
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Song"
-
+# with only its sounds, one slot per MT-32 program. Instrument designs side by side. Retired 2026-11-22 (user: prune them,
+# after Pairs.Hybrid "does sound better"): song (single), pairs-stereo-render, pairs-detuned, pairs-together; their code
+# stays (msbank --design single, --stereo-render, --detuned, --pairs-together; docs/iigs-midisynth.md).
 [profiles.pairs]          # generator 1 plays MT-32 partial pair 1-2, generator 2 pair 3-4 (docs/mt32-rom.md)
 per_song = "pairs"
 thin = true
@@ -50,29 +42,6 @@ rom_envelope = true
 dry = true
 rom_loops = true
 folder = "Pairs"
-
-[profiles.pairs-stereo-render]  # trial: pairs, but each sound not panned hard is sampled from Munt's stereo render:
-per_song = "pairs"        # generator 1 plays its left channel, generator 2 its right (src/migs/msstereorender.py),
-stereo_render = true      # long loops holding whole beat cycles where the song's DOC RAM allows (organs)
-thin = true
-stereo = true             # hard-panned sounds and kits: msstereo's placement
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Pairs.StereoRnd"
-
-[profiles.pairs-detuned]  # trial: pairs-stereo-render without long loops: each sound not panned hard whose partials beat
-per_song = "pairs"        # plays two one-cycle loops a side, one per partial group, tuned the MT-32's detune apart
-stereo_render = true      # (src/migs/msdetuned.py), so it beats at every key with one-cycle smoothness, but has no
-detuned = true            # attack wave; the other such sounds: stereo render with one-cycle loops (attack kept)
-thin = true
-stereo = true             # hard-panned sounds and kits: msstereo's placement
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Pairs.Detuned"
 
 [profiles.pairs-rom-attack]  # trial (plans/midisynth-rom-pcm.md stage 2a): pairs, but a generator that is a PCM one-shot
 per_song = "pairs"        # mixed with a synth partial plays both at once (OscConfig 1, measured: just midisynth-osctest):
@@ -84,18 +53,6 @@ rom_envelope = true
 dry = true
 rom_loops = true
 folder = "Pairs.RomAtk"
-
-[profiles.pairs-together]  # trial (2026-11-22): pairs-rom-attack, but no pairs sound is split across the two sides:
-per_song = "pairs"        # both generators on its nearer side, centred sounds alternating left and right by slot
-pairs_together = true     # (msstereo.place; user: split generators "sometimes ... sound deeply weird", MI162)
-rom_attacks = true
-thin = true
-stereo = true
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Pairs.Together"
 
 [profiles.pairs-hybrid]   # trial (2026-11-22): the design per sound, to keep the MT-32's stereo image without lone odd
 per_song = "hybrid"       # generators (msbank.hybrid_parts): beating pairs stay pairs on one side; lopsided pairs (either

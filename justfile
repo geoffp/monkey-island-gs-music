@@ -508,7 +508,7 @@ midisynth-keytest profile="pairs" song="160": fetch-system6 fetch-cp2 fetch-gssq
 # (built by `just msbanks`) in GSSquared, sample the DOC, and report MIDI Synth's voice steals
 # and release tails (sound ids: just midisynth-stealcheck "160 162" "pairs song")
 # (the disk is built at low priority, the emulator runs at normal priority, as every emu recipe)
-midisynth-stealcheck songs profiles="pairs song": fetch-gssquared fetch-mcp (_mssteal-disk songs profiles)
+midisynth-stealcheck songs profiles="pairs pairs-hybrid": fetch-gssquared fetch-mcp (_mssteal-disk songs profiles)
     uv run midisynth-stealcheck --game {{game}} run --config {{out}}/disks/{{lowercase(prefix)}}-mssteal.gs2 --songs {{songs}} --profiles {{profiles}}
 
 _mssteal-disk songs profiles: fetch-system6 fetch-cp2 msplay
