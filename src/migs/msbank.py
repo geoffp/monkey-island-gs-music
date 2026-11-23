@@ -67,6 +67,7 @@ class Part:
     """One generator's sound: the MT-32 partials it plays (bit mask) and their sampling."""
     mask: int
     s: Melodic
+    osc: int = OSC_SWAP     # the wavelist OscConfig: 3 attack then loop; msrompcm.OSC_BOTH for a ROM attack
 
 
 def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str) -> dict:
@@ -133,16 +134,46 @@ def rom_enveloped(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, pcm, hol
 
 
 def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
-                 rom_pcm=None, log=print, rom_loops=None) -> list[Part]:
+                 rom_pcm=None, log=print, rom_loops=None, rom_attacks: bool = False) -> list[Part]:
     """`rom_pcm`: the PCM ROM's samples, to take the envelopes from the ROM (rom_enveloped).
-    `rom_loops`: the PCM ROM's samples, to play a looped PCM part's loop from the ROM (msrompcm)."""
+    `rom_loops`: the PCM ROM's samples, to play a looped PCM part's loop from the ROM (msrompcm).
+    `rom_attacks` (needs rom_pcm): a PCM one-shot + synth part plays the one-shot on osc A over
+    the synth partial's loop on B (OscConfig 1, msrompcm.rom_attack), at the level it had."""
     parts = _sample_parts(m, design, ctrl, render_note, hold)
     if rom_loops is not None and design != "single" and m["program"] < 128:
         tb = ctrl.timbre_bytes(m["program"])
         rn = lambda timbre, **kw: render_note(program=0, timbre=timbre, **{k: v for k, v in kw.items() if k != "program"})
         parts = [Part(p.mask, msrompcm.rom_loop(m, tb, p.mask, p.s, ctrl, rom_loops, rn, hold,
                                                max(m.get("score_keys", []) + [m["key"]]), log) or p.s) for p in parts]
-    return parts if rom_pcm is None else rom_enveloped(m, parts, ctrl, rom_pcm, hold, log)
+    parts = parts if rom_pcm is None else rom_enveloped(m, parts, ctrl, rom_pcm, hold, log)
+    if rom_attacks and rom_pcm is not None and design != "single" and m["program"] < 128:
+        tb = ctrl.timbre_bytes(m["program"])
+        rn = lambda timbre, key, hold: render_note(program=0, timbre=timbre, key=key, hold=hold)
+        out = []
+        for p in parts:
+            s = msrompcm.rom_attack(m, tb, p.mask, p.s, ctrl, rn, hold, rom_pcm, log)
+            if s is None:
+                out.append(p)
+                continue
+            new = Part(p.mask, s, msrompcm.OSC_BOTH)
+            # the same level as the sampled part: held RMS of each, rendered alone on the DOC
+            k, n = m["key"], slice(int(0.3 * SR), int(SCORE_HOLD * SR))
+            was, now = (float(np.sqrt(np.mean(doc_note(m, [x], k)[n] ** 2))) for x in (p, new))
+            new.s = replace(s, loudness=p.s.loudness * (was / now if now else 1.0))
+            log(f"    {s.spec['name']:<15} rom attack level: x{was / now if now else 1.0:.2f} loudness")
+            out.append(new)
+        parts = out
+    return parts
+
+
+def doc_note(m: dict, parts: list[Part], key: int, hold: float = SCORE_HOLD, seconds: float = SCORE_SECONDS) -> np.ndarray:
+    """The instrument of `parts` alone, one note rendered offline on the DOC (midisynth_render),
+    at DOC_RATE, every generator at its own level (volumes from loudness, the loudest 127)."""
+    from . import midisynth_render
+    waves = [Wave("Silence", bytes([SILENCE]) * 256), *(w for p in parts for w in (p.s.attack, p.s.loop))]
+    pages = allocate(waves, FIRST_PAGE, 255)
+    inst = instrument(m["name"], parts, pages, max(p.s.loudness for p in parts), (pages["Silence"], 0, 0, 4, 0, 0))
+    return midisynth_render.render_note(inst.raw, ram_image(waves, pages), key, hold, seconds)
 
 
 def _sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float) -> list[Part]:
@@ -183,17 +214,13 @@ def score_db(m: dict, parts: list[Part], render_note) -> float:
     """docsim2 distance (dB, lower is closer) of the instrument against Munt, mean over the
     sampled key and the song's quartile keys: each note rendered offline from a DOC RAM image
     holding only this instrument (midisynth_render), its level matched to Munt's."""
-    from . import docsim2, midisynth_render
-    waves = [Wave("Silence", bytes([SILENCE]) * 256), *(w for p in parts for w in (p.s.attack, p.s.loop))]
-    pages = allocate(waves, FIRST_PAGE, 255)
-    ram = ram_image(waves, pages)
-    inst = instrument(m["name"], parts, pages, max(p.s.loudness for p in parts), (pages["Silence"], 0, 0, 4, 0, 0))
+    from . import docsim2
     n, held = int(SCORE_SECONDS * docsim2.DOC_RATE), slice(0, int(SCORE_HOLD * docsim2.DOC_RATE))
     out = []
     for k in sorted({m["key"], *m.get("score_keys", [])}):
         ref = docsim2.to_doc_rate(render_note(program=m["program"], key=k, hold=SCORE_HOLD), SR)
         ref = np.pad(ref, (0, max(0, n - len(ref))))[:n]
-        got = midisynth_render.render_note(inst.raw, ram, k, SCORE_HOLD, SCORE_SECONDS)
+        got = doc_note(m, parts, k)
         gain = np.sqrt(np.mean(ref[held] ** 2) / max(float(np.mean(got[held] ** 2)), 1e-12))
         d = docsim2.distance(docsim2.loudness_pattern(ref), docsim2.loudness_pattern(got * gain),
                              mod_weight=1.0, live_weight=0.2)
@@ -202,13 +229,13 @@ def score_db(m: dict, parts: list[Part], render_note) -> float:
 
 
 def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
-                 log=print, rom_pcm=None, rom_loops=None) -> list[Part]:
+                 log=print, rom_pcm=None, rom_loops=None, rom_attacks: bool = False) -> list[Part]:
     """The parts for a slot: the design's, or for `best` whichever of single and pairs scores
     closer to Munt (score_db)."""
     if design != "best":
-        return sample_parts(m, design, ctrl, render_note, hold, rom_pcm, log, rom_loops)
+        return sample_parts(m, design, ctrl, render_note, hold, rom_pcm, log, rom_loops, rom_attacks)
     single = sample_parts(m, "single", ctrl, render_note, hold, rom_pcm, log)
-    pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log, rom_loops)
+    pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log, rom_loops, rom_attacks)
     if len(pairs) == 1 and pairs[0].mask == single[0].mask:
         return single
     a, b = score_db(m, single, render_note), score_db(m, pairs, render_note)
@@ -223,7 +250,7 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
         vol = _volume(s.loudness, loudest)
         ta = dt.encode(dt.tuning_for(s.rate, s.spec["key"], s.attack.size_code))
         tl = dt.encode(dt.single_cycle_tuning(s.loop_cycles))
-        gens.append((s.env, [wavelist(127, OSC_SWAP, (pages[s.attack.name], s.attack.size_code, vol, *ta),
+        gens.append((s.env, [wavelist(127, p.osc, (pages[s.attack.name], s.attack.size_code, vol, *ta),
                                       (pages[s.loop.name], 0, vol, *tl))]))
     if len(gens) == 1:
         gens.append((GEN2_OFF, [wavelist(127, OSC_FREE, silence, silence)]))
@@ -232,7 +259,7 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
           rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False,
-          rom_loops=None):
+          rom_loops=None, rom_attacks: bool = False):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
@@ -240,11 +267,12 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     those, the ones whose partials beat play two detuned one-cycle loops a side (msdetuned),
     the others one-cycle loops only. `dry`: sample Munt's LA32 output without the reverb's
     wet leak (munt.render dry, docs/mt32-rom.md "Dry renders"). `rom_loops`: the PCM ROM's
-    samples, for looped PCM parts' loops from the ROM (msrompcm)."""
+    samples, for looped PCM parts' loops from the ROM (msrompcm). `rom_attacks`: PCM one-shot +
+    synth parts as OscConfig 1 (msrompcm.rom_attack; needs rom_pcm)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
-    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops) for m in spec["melodic"]
+    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks) for m in spec["melodic"]
                if m["slot"] not in stereo_render}
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
@@ -381,6 +409,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="sample Munt's LA32 output without the reverb's wet leak (munt.render dry)")
     ap.add_argument("--rom-loops", action="store_true",
                     help="pairs: a part that is one looped PCM wave plays its loop from the PCM ROM (msrompcm.py)")
+    ap.add_argument("--rom-attacks", action="store_true",
+                    help="pairs (with --rom-envelope): a PCM one-shot + synth part plays both at once (OscConfig 1, msrompcm.py)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -407,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
         bank, wb, programs, drums, drum_seconds, beating = build(
             spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots,
             detuned=args.detuned, dry=args.dry,
-            rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None)
+            rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None,
+            rom_attacks=args.rom_attacks)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:

@@ -74,6 +74,17 @@ dry = true
 rom_loops = true
 folder = "Pairs.Detuned"
 
+[profiles.pairs-rom-attack]  # trial (plans/midisynth-rom-pcm.md stage 2a): pairs, but a generator that is a PCM one-shot
+per_song = "pairs"        # mixed with a synth partial plays both at once (OscConfig 1, measured: just midisynth-osctest):
+rom_attacks = true        # osc A the one-shot (the PCM partial alone, dry, divided by the synth partial's ROM envelope),
+thin = true               # osc B the sampled loop under that envelope (src/migs/msrompcm.py). MI1: Elec Org 2, Marimba,
+stereo = true             # Panpipes
+doc_volume = true
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Pairs.RomAtk"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

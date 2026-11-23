@@ -33,3 +33,32 @@ def test_a_wave_that_does_not_repeat_gets_no_rom_loop():
     rng = np.random.default_rng(1)
     k, corr = msrompcm.best_periods(rng.standard_normal(2048), 40)
     assert k == 0 and corr < msrompcm.EXACT
+
+
+def test_flattening_undoes_the_envelope_within_its_caps():
+    x = np.sin(np.arange(4000) * 0.3)
+    e = np.linspace(0.05, 1.0, 4000)
+    y, lost = msrompcm.flattened(x, e, limit=100.0)
+    assert np.allclose(y[2000:] * e[2000:], x[2000:])                # no cap: x / e
+    assert np.max(np.abs(y[:100])) <= msrompcm.MAX_BOOST + 1e-9       # the boost cap where e is small
+    assert 0 < lost < 0.05
+    y, lost2 = msrompcm.flattened(x, e, limit=1.5)
+    assert np.max(np.abs(y)) <= 1.5 + 1e-9 and lost2 > lost          # the limiter holds the peak
+
+
+def test_trim_ends_where_the_sound_stays_quiet():
+    x = np.concatenate([np.ones(3200), 0.5 * np.ones(1600), 1e-3 * np.ones(3200)])
+    assert msrompcm.trimmed_length(x, db=40) == 4800
+
+
+def test_only_a_mixed_pcm_one_shot_and_synth_pair_gets_a_rom_attack():
+    from types import SimpleNamespace as NS
+    from migs import mt32rom
+    table = [NS(loop=False), NS(loop=True)]
+    p = lambda i, pcm, wave=0: NS(index=i, pcm=pcm, wave=wave)
+    t = NS(partials=(p(0, True), p(1, False)), pairs=lambda: [(3, [p(0, True), p(1, False)])])
+    assert msrompcm.attack_pair(t, 0b11, table)[0].index == 0
+    looped = NS(partials=(p(0, True, 1), p(1, False)), pairs=lambda: [(3, [p(0, True, 1), p(1, False)])])
+    assert msrompcm.attack_pair(looped, 0b11, table) is None
+    ring = NS(partials=t.partials, pairs=lambda: [(4, list(t.partials))])
+    assert mt32rom.PARTIAL_MIX[4 - 1] not in (0, 3) and msrompcm.attack_pair(ring, 0b11, table) is None

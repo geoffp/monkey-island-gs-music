@@ -504,6 +504,26 @@ Stage 1 of plans/midisynth-rom-pcm.md. `pairs-rom-loops` is `pairs-dry` plus `ro
 - **Heard 2026-11-22** (GSSquared, `MI.MS.PO`, MI153 in `Pairs.RomLoop` against `Pairs.Dry`), user: "the romloop version is much better." **Promoted** the same day (user's decision), with `dry`, to every per-song profile (`single` designs ignore it); the trial profile and its folder `Pairs.RomLoop` are gone, and `Pairs` now plays what it did.
 - **For NTP (unchecked):** a loop that holds an odd number of 592 Hz cycles would seam PCM 50's lower octave in NTP's Pipe Org samples too; the ROM's period (512 samples) could set NTP's loop lengths.
 
+## ROM attacks (`rom_attacks = true`, trial profile `pairs-rom-attack`, 2026-11-22)
+Stage 2a of plans/midisynth-rom-pcm.md, on `pairs` (with `dry` and `rom_loops`). A generator whose two MT-32 partials are a PCM one-shot mixed (`+`, not ring) with a synth partial plays both at once with **OscConfig 1** (measured: "Measured: OscConfig on the DOC"), instead of an attack sampled from the pair then a loop (OscConfig 3). Code: `msrompcm.rom_attack`. Folder `Pairs.RomAtk` on `MI.MS.PO`.
+- **Osc A:** the PCM partial alone (Munt, dry, from its onset: equal to the ROM wave through la32pcm after stage 0), trimmed where it stays 40 dB below its peak, divided by the generator's envelope, stored at 26 kHz (lower to fit 8 KB, not below 20 × f0) in a power of two padded silent. The division's boost is capped at 8× and its peaks limited to 2× the loop's peak, so the loop keeps its 8-bit resolution.
+- **Envelope:** the synth partial's own ROM envelope (`mt32tva.rom_envelope` on its partial alone).
+- **Osc B:** the part's sampled loop and its tuning, taken at least 0.3 s in, where the one-shot has ended. It is re-levelled to the synth partial's own render under that envelope. Tuning the loop to the ROM's nominal pitch (+12 st +3 c for Elec Org 2's p2) instead scored 1.5–6 dB further from Munt: Munt's synth pitch isn't the nominal one. A loop from the synth partial's own render (−6.8 c where the pair's gave −4.6 c) scored 2–4 dB worse over 2 s, through the beat against generator 2.
+- **Level:** the part's loudness is scaled so the held note (0.3–1.0 s, rendered offline) matches the sampled part's: ×0.6–0.85.
+- **In MI1:** Elec Org 2 (PCM 22, 90–205 ms), Marimba (PCM 32, 50–100 ms) and Panpipes (PCM 28, 95 ms), each pair 1-2. That's 22 slots in 13 songs. Marimba's click loses 32–44 % of its energy to the 2× limit (its synth partial's envelope starts from 0 over ~30 ms); the others lose none. Trombone 2, Violin 2, Fretless 2 and Vibe aren't played in MI1.
+- **docsim2 against dry Munt** (slot and quartile keys; lower is closer), first 0.3 s / 2 s:
+
+| | 0.3 s | 2 s |
+|---|---|---|
+| Elec Org 2, MI151/154/159/160/163/164/167/168 | 1.8–5.7 dB closer | 0.8–1.8 dB closer |
+| Elec Org 2, MI152 (keys 45–57), MI158 (48–59) | 1.9 / 2.7 dB further | 0.8 / 0.9 dB further |
+| Marimba (9 songs) | 0.04 further (MI152) to 0.9 closer | within 0.1 dB |
+| Panpipes (4 songs) | 0.9 further (MI151) to 1.2 closer | within 0.2 dB |
+
+- **DOC RAM:** +8 to +32 pages a song (2–8 KB); the fullest, MI160, 130 → 146 of 238. Sequences change only by the thinner's release times (a few releases cut, under 0.5 s).
+- *On the IIgs:* the same two oscillators and one envelope per generator as OscConfig 3; config 1 asks the DOC for no swap. MIDI Synth's interrupt work for either is unmeasured.
+- **Not yet heard.** Listen: MI151, MI160, MI167 (Elec Org 2's click), MI152 (Marimba, Panpipes, and Elec Org 2 low), against `Pairs`: is the attack closer to the MT-32's, and is there a seam where the one-shot ends?
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

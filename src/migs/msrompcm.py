@@ -122,3 +122,108 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
         f"{min(LOOP_BYTES // 2 - 1, harmonics)} harmonics (to key {top_key}); "
         f"was {s.loop_cycles:.4f} cycles, now {cycles:.4f} ({1200 * math.log2(s.loop_cycles / cycles):+.1f} c)")
     return replace(s, loop=Wave(s.loop.name, to_doc(data / peak, 1.0)), loop_cycles=cycles)
+
+
+# ---------------------------------------------------------------------------
+# ROM attacks (`rom_attacks`, trial profile `pairs-rom-attack`; plans/midisynth-rom-pcm.md stage 2a)
+
+OSC_BOTH = 1                # wavelist OscConfig 1: A once while B loops, from the same note-on (measured)
+TRIM_DB = 40.0              # the attack's one-shot ends where the PCM partial stays this far below its peak
+MAX_BOOST = 8.0             # flattening by the envelope boosts the attack at most this (18 dB)
+HEADROOM = 2.0             # the flattened attack peaks at most this times the loop's peak (a limiter holds it)
+MAX_ATTACK_BYTES = 8192
+ATTACK_RATE = 26000.0       # stored rate, lowered to fit MAX_ATTACK_BYTES (not below 20 x f0)
+
+
+def attack_pair(t: mt32rom.Timbre, mask: int, table) -> tuple | None:
+    """(PCM partial, synth partial) when generator `mask` is a PCM one-shot mixed (not ring-
+    modulated) with a synth partial, else None."""
+    ps = [q for q in t.partials if (mask >> q.index) & 1]
+    if len(ps) != 2:
+        return None
+    pcm = [q for q in ps if q.pcm]
+    syn = [q for q in ps if not q.pcm]
+    if len(pcm) != 1 or len(syn) != 1 or table[pcm[0].wave].loop:
+        return None
+    st = next(st for st, qs in t.pairs() if any(q.index == ps[0].index for q in qs))
+    if mt32rom.PARTIAL_MIX[st - 1] not in (0, 3):
+        return None
+    return pcm[0], syn[0]
+
+
+def flattened(x: np.ndarray, e: np.ndarray, limit: float, max_boost: float = MAX_BOOST,
+              win: int = 64) -> tuple[np.ndarray, float]:
+    """(x / e, its boost capped at max_boost and its peaks limited to `limit` (a gain smoothed
+    over `win` samples), the share of x's energy that is missing from y * e)."""
+    from scipy.ndimage import maximum_filter1d, uniform_filter1d
+    y = x / np.maximum(e, 1.0 / max_boost)
+    over = np.maximum(1.0, maximum_filter1d(np.abs(y), 2 * win + 1) / limit)
+    y = y / np.maximum(1.0, uniform_filter1d(maximum_filter1d(over, 2 * win + 1), 2 * win + 1))
+    lost = float(np.sum((x - y * e) ** 2) / max(float(np.sum(x ** 2)), 1e-12))
+    return y, lost
+
+
+def trimmed_length(x: np.ndarray, db: float = TRIM_DB, win: int = 160) -> int:
+    """Samples of `x` up to where its envelope (RMS per `win`) last stands above `db` below its peak."""
+    n = len(x) // win
+    env = np.sqrt(np.mean(x[:n * win].reshape(n, win) ** 2, axis=1))
+    live = np.nonzero(env >= env.max() * 10 ** (-db / 20))[0]
+    return int((live[-1] + 1) * win) if len(live) else len(x)
+
+
+def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, render_note, hold: float,
+               rom_pcm: np.ndarray, log=print):
+    """`s` (an msbank part's Melodic) as OscConfig 1: osc A the PCM partial's one-shot, osc B the
+    synth partial's one-cycle loop, under the synth partial's ROM envelope (the one-shot divided
+    by it, boost capped); None when the part isn't a PCM one-shot + synth pair. `render_note`
+    (timbre=, key=, hold=) renders a timbre through Munt."""
+    from scipy.signal import resample
+
+    from . import midisynth_tuning as dt
+    from . import mt32tva
+    from .audio import onset
+    from .midisynth_render import envelope_curve
+    t = mt32rom.Timbre.unpack(tb)
+    pair = attack_pair(t, mask, ctrl.pcm_table())
+    if pair is None:
+        return None
+    p, q = pair
+    key = m["key"]
+    env = mt32tva.rom_envelope(tb, 1 << q.index, key, hold, rom_pcm)
+    e = envelope_curve(env, hold, hold + 2.5, fs=SR) / 127
+    # B keeps the part's sampled loop and its tuning (taken at least 0.3 s in, where the one-shot
+    # has ended: below -40 dB by 90-205 ms in MI1), at the level that, under the synth partial's
+    # envelope, gives that partial's own render (tuning it to the ROM's nominal pitch instead
+    # scored 1.5-6 dB further from Munt on Elec Org 2: Munt's synth pitch isn't the nominal one)
+    f0 = 440 * 2 ** ((key - 69 + q.coarse + q.fine / 100) / 12)
+    x_s = render_note(timbre=mt32rom.with_partials(tb, 1 << q.index), key=key, hold=hold)
+    a_s = onset(x_s)
+    # the PCM partial alone, from its onset, trimmed
+    x_p = render_note(timbre=mt32rom.with_partials(tb, 1 << p.index), key=key, hold=hold)
+    x_p = x_p[onset(x_p):]
+    x_p = x_p[:trimmed_length(x_p)]
+    n = len(x_p)
+    # B: the synth loop at the level that, under the envelope, gives the synth render's level
+    loop_at = a_s + int(0.3 * SR)
+    seg = x_s[loop_at:loop_at + int(0.1 * SR)]
+    cyc = (np.frombuffer(s.loop.data, dtype=np.uint8).astype(np.float64) - 128) / 126
+    e_at = float(e[min(len(e) - 1, int(0.35 * SR))]) or 1.0
+    b_data = cyc * (np.sqrt(np.mean(seg ** 2)) / (np.sqrt(np.mean(cyc ** 2)) or 1.0)) / e_at
+    a_data, lost = flattened(x_p, e[:n], HEADROOM * float(np.max(np.abs(b_data))))
+    # store A at ATTACK_RATE (lower if it won't fit), in a power of two, padded silent
+    rate = min(ATTACK_RATE, max(MAX_ATTACK_BYTES * SR / n, 20 * f0))
+    dur = min(n / SR, MAX_ATTACK_BYTES / rate)
+    k = max(1, int(dur * rate))
+    a = resample(a_data[:int(dur * SR)], k)
+    if dur < n / SR:                                             # cut: fade the last 10 %
+        f = max(1, k // 10)
+        a[-f:] *= np.linspace(1, 0, f)
+    size = max(256, 1 << (k - 1).bit_length())
+    peak = max(float(np.max(np.abs(a))), float(np.max(np.abs(b_data)))) or 1.0
+    a_bytes = to_doc(a, peak).ljust(size, bytes([128]))
+    log(f"    {s.spec['name']:<15} rom attack: PCM {p.wave + 1} (partial {p.index + 1}) {n / SR * 1000:.0f} ms "
+        f"to -{TRIM_DB:.0f} dB, {size} B at {rate:.0f} Hz{' (cut)' if dur < n / SR else ''}, flattened by partial "
+        f"{q.index + 1}'s envelope ({100 * lost:.0f} % of its energy missing: {MAX_BOOST:g}x boost cap, "
+        f"{HEADROOM:g}x loop-peak limit)")
+    return replace(s, attack=Wave(s.attack.name, a_bytes), loop=Wave(s.loop.name, to_doc(b_data, peak)),
+                   rate=rate, env=env)
