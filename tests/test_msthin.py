@@ -289,8 +289,8 @@ def test_pads_give_way_lets_a_lead_tune_take_an_inner_note_of_a_bigger_lead_chor
     tune = [x for t in (10, 480) for i, k in enumerate((80, 84)) for x in (on(t + i, k + t // 480, slot=2), off(t + 100, k + t // 480, slot=2))]
     bass = [on(0, 30, slot=3), off(1920, 30, slot=3)]
     b = bank(QUICK, QUICK, QUICK, QUICK)
+    s, rep = thin(seq(pad + tune + bass), b, voices=6, pads_give_way=False)
+    assert set(rep.leads) >= {1, 2} and len(keys_kept(s, 2)) < 4          # without it a tune note is dropped
     s, rep = thin(seq(pad + tune + bass), b, voices=6)
-    assert set(rep.leads) >= {1, 2} and len(keys_kept(s, 2)) < 4          # by default a tune note is dropped
-    s, rep = thin(seq(pad + tune + bass), b, voices=6, pads_give_way=True)
     assert sorted(keys_kept(s, 2)) == [80, 81, 84, 85] and rep.pad_cut >= 1 and not rep.dropped
     assert report(s, b).peak <= 6

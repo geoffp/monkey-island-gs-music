@@ -231,7 +231,7 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
          voices: int = VOICES, drum_seconds: dict | None = None,
          free_lag: float = FREE_LAG_S, keep_leads: bool = True,
          loudness=None, silent_first: bool = False,
-         pads_give_way: bool = False) -> tuple[Sequence, ThinReport]:
+         pads_give_way: bool = True) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
     With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). Bass,
     melody and duet parts keep their notes (**Leads**) unless `keep_leads` is False.
@@ -241,7 +241,8 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
     msvolume.real_loudness, or its fades and leads are judged in register terms (2026-11-23).
     With `silent_first`, a note of any part (a lead's too) whose level is down to SILENT gives
     way before anything else, a drum hit too: its note-off moves earlier, which can't be heard (rule 0).
-    With `pads_give_way` (trial, 2026-11-23), a lead's note that would be dropped ends an inner
+    With `pads_give_way` (the default since 2026-11-23, by the user's decision after the trial
+    `hybrid-pads`: "sounds great!"), a lead's note that would be dropped ends an inner
     or bottom note of another lead part holding at least PAD_NOTES notes, and more than its own
     part would (rule P: MI165's Shakuhachi tune lost 10-12 notes to Syn Brass4's 4-note pad,
     a lead because most of its chords start alone)."""

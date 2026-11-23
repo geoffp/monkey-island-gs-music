@@ -504,8 +504,6 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --stereo: every pairs instrument keeps both generators on one side (msstereo.place)")
     ap.add_argument("--doc-volume", action="store_true",
                     help="remap wavelist volumes through the real DOC's measured volume curve (msvolume.py)")
-    ap.add_argument("--pads-give-way", action="store_true",
-                    help="trial: a lead's note that would be dropped ends an inner note of a bigger lead chord (msthin rule P)")
     ap.add_argument("--real-levels", action="store_true",
                     help="trial: carry every note's level in its velocity, through the real DOC's measured curve "
                          "(msvolume.real_levels; instead of --doc-volume)")
@@ -582,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.thin:
             seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds,
                                     loudness=msvolume.real_loudness() if args.real_levels else None,
-                                    silent_first=args.real_levels, pads_give_way=args.pads_give_way)
+                                    silent_first=args.real_levels)
             print(f"    thinned to 7 voices: {trep.line()}")
             print("    parts (notes with none / at most 1 of their own audible): " + "; ".join(
                 f"{sl} {bank.instruments[sl].name.strip()} {a:.0%}/{d:.0%}{' lead' if sl in trep.leads else ''}"

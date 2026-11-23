@@ -79,17 +79,7 @@ dry = true
 rom_loops = true
 folder = "Hybrid.Real"
 
-[profiles.hybrid-pads]    # trial (2026-11-23): hybrid-real, and a lead's note that would be dropped takes an
-per_song = "hybrid"       # inner or bottom note of a bigger lead chord (msthin rule P, `pads_give_way`). MI165's
-rom_attacks = true        # Shakuhachi tune lost 10-12 notes to Syn Brass4's 4-note pad, itself a lead
-thin = true               # (docs/iigs-midisynth.md "Real levels", "Thinning").
-real_levels = true
-pads_give_way = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Hybrid.Pads"
+# retired 2026-11-23: hybrid-pads (msthin's pads_give_way, heard "sounds great!": now the default in every thinned profile)
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
