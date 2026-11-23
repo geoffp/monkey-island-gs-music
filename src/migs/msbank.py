@@ -458,8 +458,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--design", choices=DESIGNS, default="single")
     ap.add_argument("--thin", action="store_true",
                     help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
-    ap.add_argument("--thin-leads", action="store_true",
-                    help="with --thin: bass and melody parts keep every note (msthin keep_leads)")
     ap.add_argument("--stereo", action="store_true",
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
     ap.add_argument("--keep-beating", action="store_true",
@@ -534,8 +532,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
         (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         if args.thin:
-            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds,
-                                      keep_leads=args.thin_leads)
+            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds)
             print(f"    thinned to 7 voices: {trep.line()}")
             print("    parts (notes with none / at most 1 of their own audible): " + "; ".join(
                 f"{sl} {bank.instruments[sl].name.strip()} {a:.0%}/{d:.0%}{' lead' if sl in trep.leads else ''}"

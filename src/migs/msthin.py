@@ -42,7 +42,8 @@ envelopes (as midisynth_voices does) and frees voices itself, with the NTP build
    keeps its newest notes, as a stealing synth would). A sustained chord's notes are level,
    so the new one is still dropped there.
 
-**Leads** (`keep_leads`, trial `thin_leads`; 2026-11-22, heard in MI160: "melody notes and bass notes were interrupted far too
+**Leads** (`keep_leads`, the default since 2026-11-22 by the user's decision after the trial
+`thin_leads`; heard in MI160: "melody notes and bass notes were interrupted far too
 often. those two should essentially never be interrupted"): bass and melody parts (`leads()`:
 lines, and parts whose notes mostly start with none of their own audible) are never taken for
 another part's note, except a release faded `FADED_DB` below its peak (a drum hit may
@@ -225,10 +226,10 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
 
 def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = frozenset(),
          voices: int = VOICES, drum_seconds: dict | None = None,
-         free_lag: float = FREE_LAG_S, keep_leads: bool = False) -> tuple[Sequence, ThinReport]:
+         free_lag: float = FREE_LAG_S, keep_leads: bool = True) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
-    With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). With
-    `keep_leads` (trial `thin_leads`), bass and melody parts keep their notes (**Leads**)."""
+    With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). Bass,
+    melody and duet parts keep their notes (**Leads**) unless `keep_leads` is False."""
     tick_s = 30 / (96 * seq.tempo)
     end = seq.items[-1].time if seq.items else 0
     notes = _notes(seq)
