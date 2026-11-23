@@ -172,4 +172,4 @@ Our renders set the reverb level to 0, but **Munt's reverb still leaks into them
   | Quijada (2048) | 1.313 / 1.272 | 6000 / 6000 |
 
   (MIDI Synth's banks: `mt32bank`/`msbank`; NTP cuts its drums its own way, see docs/ninjatrackerplus.md "Dry renders".)
-- **Trials and use:** MIDI Synth `pairs-dry` (docs/iigs-midisynth.md; heard 2026-11-22: drums "a huge, huge improvement", better stereo imaging). NTP: the trial `dry-per-song` was heard better than `inst-per-song` ("better all around") and dry renders became every NTP build's default the same day (`dry_render = true` in each game's `ntp.toml` `[defaults]`; docs/ninjatrackerplus.md "Dry renders").
+- **Trials and use:** MIDI Synth `pairs-dry` (docs/iigs-midisynth.md; heard 2026-11-22: drums "a huge, huge improvement", better stereo imaging; every per-song profile's default the same day). NTP: the trial `dry-per-song` was heard better than `inst-per-song` ("better all around") and dry renders became every NTP build's default the same day (`dry_render = true` in each game's `ntp.toml` `[defaults]`; docs/ninjatrackerplus.md "Dry renders").
