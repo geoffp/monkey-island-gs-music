@@ -85,6 +85,7 @@ LEAD_ALONE = 0.5            # a part is a lead (melody) when this share of its n
 LEAD_AUDIBLE_DB = 12.0      # own others sounding above this far below their peak
 LEAD_DUET = 0.9             # ...or a duet: this share start with at most one of their own audible
 LEAD_MIN_NOTES = 8          # a duet needs this many notes to be told from a 2-note chord
+PAD_NOTES = 3               # rule P: a lead part holding this many notes is a pad that may give one up
 ONSET_S = 0.03              # a lead's note drops another part's note struck this little before it (same beat)
 
 
@@ -141,6 +142,7 @@ class ThinReport:
     held_cut: dict[str, int] = field(default_factory=dict)      # role -> held notes ended early
     faded: dict[str, int] = field(default_factory=dict)         # role -> faded held notes ended (rule 2b, 3a)
     silent: int = 0                                             # notes ended at their silent tail (rule 0)
+    pad_cut: int = 0                                            # a lead pad's notes ended for a lead's note (rule P)
     leads: tuple[int, ...] = ()                                 # slots kept whole: bass and melody parts
     parts: dict[int, tuple[float, float]] = field(default_factory=dict)  # slot -> share of notes with 0, <= 1 own audible
     cut_seconds: float = 0.0                                    # held time removed (both kinds)
@@ -150,7 +152,7 @@ class ThinReport:
         n = lambda d: sum(d.values())
         return (f"{self.notes} notes; leads (slots) {', '.join(map(str, self.leads)) or 'none'}; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
                 f"releases cut {n(self.released)} ({fmt(self.released)}); "
-                f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); silent tails ended {self.silent}; "
+                f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); silent tails ended {self.silent}; pad notes ended {self.pad_cut}; "
                 f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
 
 
@@ -228,7 +230,8 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
 def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = frozenset(),
          voices: int = VOICES, drum_seconds: dict | None = None,
          free_lag: float = FREE_LAG_S, keep_leads: bool = True,
-         loudness=None, silent_first: bool = False) -> tuple[Sequence, ThinReport]:
+         loudness=None, silent_first: bool = False,
+         pads_give_way: bool = False) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
     With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). Bass,
     melody and duet parts keep their notes (**Leads**) unless `keep_leads` is False.
@@ -237,7 +240,11 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
     bank whose velocities are registers for the real chip's curve (msvolume.real_levels) passes
     msvolume.real_loudness, or its fades and leads are judged in register terms (2026-11-23).
     With `silent_first`, a note of any part (a lead's too) whose level is down to SILENT gives
-    way before anything else, a drum hit too: its note-off moves earlier, which can't be heard (rule 0)."""
+    way before anything else, a drum hit too: its note-off moves earlier, which can't be heard (rule 0).
+    With `pads_give_way` (trial, 2026-11-23), a lead's note that would be dropped ends an inner
+    or bottom note of another lead part holding at least PAD_NOTES notes, and more than its own
+    part would (rule P: MI165's Shakuhachi tune lost 10-12 notes to Syn Brass4's 4-note pad,
+    a lead because most of its chords start alone)."""
     tick_s = 30 / (96 * seq.tempo)
     end = seq.items[-1].time if seq.items else 0
     notes = _notes(seq)
@@ -440,6 +447,21 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                         for x in [latest_off(a, t - MARGIN_S)] if x is not None]
                 if hits:
                     a, x = min(hits, key=lambda ax: free_t[id(ax[0])])
+                    end_early(a, x, rep.held_cut)
+                    active.remove(a)
+                    continue
+                # rule P (pads_give_way): a lead's note takes an inner or bottom note of a bigger lead chord
+                # (inner and bottom by the pad's keys sounding now: a chord struck a tick apart
+                # upwards is all "top" by _roles, which judges each note at its own onset)
+                top_key = lambda a: max(b.key for b in active if b.slot == a.slot)
+                low_key = lambda a: min(b.key for b in active if b.slot == a.slot)
+                pads = [(a, x) for a in active if pads_give_way and lead(n) and lead(a) and a.slot not in kits
+                        and a.slot != n.slot and a.key != top_key(a)
+                        and part(a) >= PAD_NOTES and part(a) > part(n) + 1
+                        for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+                if pads:
+                    a, x = min(pads, key=lambda ax: (ax[0].key == low_key(ax[0]), -part(ax[0]), level(ax[0], t), -ax[0].on))
+                    rep.pad_cut += 1
                     end_early(a, x, rep.held_cut)
                     active.remove(a)
                     continue

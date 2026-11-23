@@ -279,3 +279,18 @@ def test_silent_first_lets_a_leads_silent_tail_give_way_to_a_drum():
     s, rep = thin(seq(items), b, kit_slots={0}, silent_first=True)
     assert 36 in keys_kept(s, 0) and rep.silent == 1 and not rep.dropped
     assert report(s, b).peak <= 7
+
+
+def test_pads_give_way_lets_a_lead_tune_take_an_inner_note_of_a_bigger_lead_chord():
+    # MI165: Syn Brass4's 4-note pad is a lead (most of its notes start alone); a 2-note
+    # Shakuhachi tune note was dropped while the pad kept all four
+    pad = [x for i, k in enumerate((60, 64, 67, 71)) for x in (on(i, k, slot=1), off(1920, k, slot=1))]
+    pad += [x for i in range(5) for x in (on(2000 + 100 * i, 50 + i, slot=1), off(2050 + 100 * i, 50 + i, slot=1))]
+    tune = [x for t in (10, 480) for i, k in enumerate((80, 84)) for x in (on(t + i, k + t // 480, slot=2), off(t + 100, k + t // 480, slot=2))]
+    bass = [on(0, 30, slot=3), off(1920, 30, slot=3)]
+    b = bank(QUICK, QUICK, QUICK, QUICK)
+    s, rep = thin(seq(pad + tune + bass), b, voices=6)
+    assert set(rep.leads) >= {1, 2} and len(keys_kept(s, 2)) < 4          # by default a tune note is dropped
+    s, rep = thin(seq(pad + tune + bass), b, voices=6, pads_give_way=True)
+    assert sorted(keys_kept(s, 2)) == [80, 81, 84, 85] and rep.pad_cut >= 1 and not rep.dropped
+    assert report(s, b).peak <= 6
