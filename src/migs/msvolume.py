@@ -127,6 +127,19 @@ def velocity_for(reg: float) -> int:
     return max(1, min(127, round(_interp(reg, rs, vs))))
 
 
+def real_loudness(curve: Curve | None = None):
+    """msthin's `loudness` for a real_levels bank: a note's amplitude (0-127, 127 = register 125)
+    at `vel` (gain 0, volume and CC7 127) and envelope level `env`, through the real chip's curve.
+    Registers under 27 all sound at -48 to -52 dB, so a tail there counts as silent."""
+    curve = curve or Curve()
+    top = curve.level(TOP_REGISTER)
+
+    def loud(vel: int, env: float) -> float:
+        reg = register(127, vel, 127, gain0=True) * env / 127
+        return 127 * 10 ** ((curve.level(reg) - top) / 20) if reg > 0 else 0.0
+    return loud
+
+
 def _env_peak(env: bytes) -> int:
     return max(env[i] for i in _LEVELS[:4]) or 127
 

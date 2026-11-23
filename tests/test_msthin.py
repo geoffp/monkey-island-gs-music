@@ -265,3 +265,17 @@ def test_a_duet_in_one_part_is_a_lead():
     s, rep = thin(seq(items), bank(), keep_leads=True)
     assert 3 in rep.leads and 2 not in rep.leads
     assert len(keys_kept(s, 3)) == 8
+
+
+def test_silent_first_lets_a_leads_silent_tail_give_way_to_a_drum():
+    # every pitched part a lead (MI162): a drum hit was dropped while the leads' tails, decayed
+    # to silence, still held their voices
+    tail = Instrument.build("T", (envelope(sustain=1, decay3_rate=20, release1=(0, 31)), WL))
+    items = [x for sl in range(1, 8) for x in (on(0, 60 + sl, slot=sl), off(1920, 60 + sl, slot=sl))]
+    items += [on(480, 36), off(490, 36)]
+    b = bank(QUICK, *[tail] * 7)
+    s, rep = thin(seq(items), b, kit_slots={0})
+    assert 36 not in keys_kept(s, 0)                       # by default the hit is dropped
+    s, rep = thin(seq(items), b, kit_slots={0}, silent_first=True)
+    assert 36 in keys_kept(s, 0) and rep.silent == 1 and not rep.dropped
+    assert report(s, b).peak <= 7

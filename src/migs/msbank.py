@@ -578,7 +578,9 @@ def main(argv: list[str] | None = None) -> int:
         (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
         (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         if args.thin:
-            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds)
+            seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds,
+                                    loudness=msvolume.real_loudness() if args.real_levels else None,
+                                    silent_first=args.real_levels)
             print(f"    thinned to 7 voices: {trep.line()}")
             print("    parts (notes with none / at most 1 of their own audible): " + "; ".join(
                 f"{sl} {bank.instruments[sl].name.strip()} {a:.0%}/{d:.0%}{' lead' if sl in trep.leads else ''}"

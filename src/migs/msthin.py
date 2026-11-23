@@ -140,6 +140,7 @@ class ThinReport:
     released: dict[str, int] = field(default_factory=dict)      # role -> releases cut short
     held_cut: dict[str, int] = field(default_factory=dict)      # role -> held notes ended early
     faded: dict[str, int] = field(default_factory=dict)         # role -> faded held notes ended (rule 2b, 3a)
+    silent: int = 0                                             # notes ended at their silent tail (rule 0)
     leads: tuple[int, ...] = ()                                 # slots kept whole: bass and melody parts
     parts: dict[int, tuple[float, float]] = field(default_factory=dict)  # slot -> share of notes with 0, <= 1 own audible
     cut_seconds: float = 0.0                                    # held time removed (both kinds)
@@ -149,7 +150,7 @@ class ThinReport:
         n = lambda d: sum(d.values())
         return (f"{self.notes} notes; leads (slots) {', '.join(map(str, self.leads)) or 'none'}; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
                 f"releases cut {n(self.released)} ({fmt(self.released)}); "
-                f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); "
+                f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); silent tails ended {self.silent}; "
                 f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
 
 
@@ -226,10 +227,17 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
 
 def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = frozenset(),
          voices: int = VOICES, drum_seconds: dict | None = None,
-         free_lag: float = FREE_LAG_S, keep_leads: bool = True) -> tuple[Sequence, ThinReport]:
+         free_lag: float = FREE_LAG_S, keep_leads: bool = True,
+         loudness=None, silent_first: bool = False) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
     With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). Bass,
-    melody and duet parts keep their notes (**Leads**) unless `keep_leads` is False."""
+    melody and duet parts keep their notes (**Leads**) unless `keep_leads` is False.
+    `loudness(velocity, envelope level)` is a note's amplitude (0-127, linear in sound) for
+    every level test; by default envelope level x velocity / 127, right for a linear DOC. A
+    bank whose velocities are registers for the real chip's curve (msvolume.real_levels) passes
+    msvolume.real_loudness, or its fades and leads are judged in register terms (2026-11-23).
+    With `silent_first`, a note of any part (a lead's too) whose level is down to SILENT gives
+    way before anything else, a drum hit too: its note-off moves earlier, which can't be heard (rule 0)."""
     tick_s = 30 / (96 * seq.tempo)
     end = seq.items[-1].time if seq.items else 0
     notes = _notes(seq)
@@ -248,12 +256,14 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
         held = (off - n.on) * tick_s
         return n.on * tick_s + max(envelope_end(e, held) for e in envs(n))
 
+    loud = loudness or (lambda vel, env: env * vel / FULL_SCALE)
+
     def level(n: _Note, t: float) -> float:
         held, at = (cur_off(n) - n.on) * tick_s, t - n.on * tick_s
-        return max(envelope_level(e, held, at) for e in envs(n)) * n.vel / FULL_SCALE
+        return loud(n.vel, max(envelope_level(e, held, at) for e in envs(n)))
 
     def peak(n: _Note) -> float:
-        return max(e[0] for e in envs(n)) * n.vel / FULL_SCALE
+        return loud(n.vel, max(e[0] for e in envs(n)))
 
     def latest_off(n: _Note, by: float) -> int | None:
         """The latest note-off tick (from its start to its current note-off) that frees n's
@@ -327,6 +337,17 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                     rep.cut_seconds += old - free_t[id(a)]
                 else:
                     a = min(near, key=lambda a: free_t[id(a)])
+                active.remove(a)
+                continue
+            # rule 0 (silent_first): a note already silent ends, whatever its part
+            quiet = [(a, x) for a in active if silent_first and level(a, t) <= SILENT
+                     for x in [latest_off(a, t - MARGIN_S)] if x is not None and x > a.on]
+            if quiet:
+                a, x = min(quiet, key=lambda ax: (level(ax[0], t), free_t[id(ax[0])]))
+                rep.silent += 1
+                rep.cut_seconds += (cur_off(a) - x) * tick_s
+                a.new_off = x
+                free_t[id(a)] = env_free(a, a.new_off)
                 active.remove(a)
                 continue
             # a line plays one note at a time: its previous note, still held (legato), ends here
