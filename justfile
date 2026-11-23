@@ -470,6 +470,23 @@ midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
       --card 7=bazfast3 --disk 7:1={{prefix}}.MSVOL.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     uv run midisynth-voltest run --config {{out}}/disks/{{lowercase(prefix)}}-msvol.gs2 --log {{out}}/seq/voltest/doc.jsonl
 
+# OscConfig experiment (src/migs/midisynth_osctest.py): when MIDI Synth runs a generator's two
+# oscillators for each wavelist OscConfig, sampled on the emulated DOC
+midisynth-osctest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cp2="$PWD/{{cp2}}"; img="$PWD/{{out}}/disks/{{prefix}}.MSOSC.PO"; st="$PWD/{{out}}/disks/msoscstage"
+    rm -rf "$st" "$img" && mkdir -p "$st/OSCTEST" "{{out}}/seq/osctest"
+    just _ms-system "$st"
+    uv run midisynth-osctest build -o {{out}}/seq/osctest
+    for f in {{out}}/seq/osctest/*; do case "$f" in *.SEQ) t=d50001;; *.BNK) t=d60001;; *.WAV) t=d80004;; *) continue;; esac; cp "$f" "$st/OSCTEST/$(basename "$f")#$t"; done
+    uv run msdisk --game {{game}} "$st"
+    {{fit_image}} "$img" {{prefix}}.MSOSC "$st" '"$cp2" add "$img" *'
+    rm -rf "$st"
+    uv run gs2-config {{out}}/disks/{{lowercase(prefix)}}-msosc.gs2 --name "{{label}} MIDI Synth OscConfig test" --speed {{emu_speed}} \
+      --card 7=bazfast3 --disk 7:1={{prefix}}.MSOSC.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
+    uv run midisynth-osctest run --config {{out}}/disks/{{lowercase(prefix)}}-msosc.gs2 --log {{out}}/seq/osctest/doc.jsonl
+
 # Key experiment (src/migs/midisynth_keytest.py): keys below 36, TopKeys and low bass notes
 # played from a song's bank (default MI160 of pairs), sampled on the emulated DOC
 midisynth-keytest profile="pairs" song="160": fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay

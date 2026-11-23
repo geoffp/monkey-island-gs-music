@@ -605,6 +605,21 @@ Stage 1 of plans/midisynth-rom-pcm.md. `pairs-rom-loops` is `pairs-dry` plus `ro
   - Nothing lingers, so **a faster-release profile isn't warranted.** The only long tail was best's unthinned Kit B (0.15/0.35 s, model 0.07), which `sharp_kits` already cuts in the thinned profiles.
 - **Cost on the IIgs:** none (a measurement only).
 
+## Measured: OscConfig on the DOC (2026-11-22, `just midisynth-osctest`)
+How MIDI Synth sets a generator's two oscillators for each wavelist OscConfig, read from the emulated DOC's registers (GSSquared, MSPLAY, src/migs/midisynth_osctest.py; log `build/monkey/seq/osctest/doc.jsonl`). One note held 1.5 s per config, key 69: A an 8 KB ramp at 16 kHz (a 0.51 s one-shot), B a 256 B square at single-cycle tuning. Times are from the note-on, sampled every ~10 ms; DOC mode = control bits 1-2 (0 free-run, 1 one-shot, 3 swap).
+
+| OscConfig | A (osc 0) | B (osc 1) |
+|---|---|---|
+| 0 | mode 0, runs 0–1.49 s | mode 0, runs 0–1.49 s |
+| 1 | mode 1, runs 0–0.50 s | mode 0, **runs 0–1.49 s, at once with A** |
+| 2 | mode 1, runs 0–0.48 s | never seen running (a 256 B one-shot at 440 Hz lasts 2 ms) |
+| 3 | mode 3, runs 0–0.48 s | mode 0, runs 0.50–1.49 s (after A) |
+| 4 | mode 3, runs 0–0.50 s | never seen running |
+| 5 | mode 3, runs 0–1.48 s | mode 3, seen once (swapping) |
+
+- **OscConfig 1 plays A once and B looping from the same note-on** (the ERS table), so plans/midisynth-rom-pcm.md stage 2a can play a ROM attack on A over the synth partial's loop on B. MIDI Synth writes plain one-shot and free-run modes, the DOC's own (docs/es5503.md), so this doesn't rest on GSSquared's emulation of swap mode.
+- *On the IIgs:* configs 1 and 3 drive the same two oscillators with the same envelope; config 1 asks the DOC for no swap. Whether MIDI Synth's interrupt handler does more or less work per halted oscillator in either is unmeasured.
+
 ## Measured: keys outside 36–96 and TopKeys (2026-11-21)
 `just midisynth-keytest` (`src/migs/midisynth_keytest.py`) plays `KEYTEST.SEQ` from MI160's `best-thin` bank (built before the fixes below) on a small MSPLAY disk in GSSquared v1.1.0 at 7.159 MHz, sampling the oscillators as the steal check does. Each step is one note alone, or a low bass note with a kit hit or an organ note at the same time.
 - **Pitch: keys below 36 rise by octaves into 36–47, keys above 96 fall by octaves into 85–96.** Elec Org 2 (frequency register 65 at key 36): key 20 gave 104 (key 44), 24 gave 65 (36), 28 gave 82 (40), 35 gave 124 (47); key 96 gave 2104, 100 gave 1325 (88), 108 and 120 gave 2104 (96). That is the ERS's tuning table range (semitones 36–96, p.23), which MIDI Synth doesn't extend.

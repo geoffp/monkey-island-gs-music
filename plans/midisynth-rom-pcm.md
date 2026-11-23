@@ -1,6 +1,6 @@
 # Sounds straight from the MT-32's PCM ROM (MIDI Synth, and what NTP gets)
 
-Status: research and plan, 2026-11-22. **Stage 0 built and passed** the same day (`src/migs/mt32tvp.py`, `src/migs/la32pcm.py`, `uv run la32pcm`: 58 PCM partials at 51–402 dB against Munt; docs/mt32-rom.md "LA32 PCM emulation"). **Stage 0b built as trials** (MIDI Synth `pairs-dry`, NTP `dry-per-song`; docs/mt32-rom.md "Dry renders"), both heard better on 2026-11-22; both promoted the same day (NTP: `dry_render` in every game's defaults; MIDI Synth: `dry` on every per-song profile). **Stage 1 built** the same day as trial profile `pairs-rom-loops` (src/migs/msrompcm.py; docs/iigs-midisynth.md "ROM loops"): MI153's Pipe Org 2 plays PCM 50's ROM loop, whose period is an octave below its nominal pitch; heard "much better" than `pairs-dry` and promoted to every per-song profile (`rom_loops`). Stage 2b dropped (`pairs-detuned`'s lost attacks were heard "unacceptable"); stage 2a under way, starting with the OscConfig 1 check. Stage 3 not started. The question (the user): could MIDI Synth
+Status: research and plan, 2026-11-22. **Stage 0 built and passed** the same day (`src/migs/mt32tvp.py`, `src/migs/la32pcm.py`, `uv run la32pcm`: 58 PCM partials at 51–402 dB against Munt; docs/mt32-rom.md "LA32 PCM emulation"). **Stage 0b built as trials** (MIDI Synth `pairs-dry`, NTP `dry-per-song`; docs/mt32-rom.md "Dry renders"), both heard better on 2026-11-22; both promoted the same day (NTP: `dry_render` in every game's defaults; MIDI Synth: `dry` on every per-song profile). **Stage 1 built** the same day as trial profile `pairs-rom-loops` (src/migs/msrompcm.py; docs/iigs-midisynth.md "ROM loops"): MI153's Pipe Org 2 plays PCM 50's ROM loop, whose period is an octave below its nominal pitch; heard "much better" than `pairs-dry` and promoted to every per-song profile (`rom_loops`). Stage 2b dropped (`pairs-detuned`'s lost attacks were heard "unacceptable"); stage 2a under way: OscConfig 1 checked on the DOC (A one-shot and B loop at once). Stage 3 not started. The question (the user): could MIDI Synth
 instruments, and maybe the NTP builds, take PCM attacks and loops **directly from the MT-32 ROM**
 instead of sampling Munt's output?
 
@@ -303,8 +303,8 @@ sample at the zone's keys. Two placements, as two trials:
   - the envelope is the synth partial's (`mt32tva`), so the baked one-shot is divided by it over
     its span, as mt32bank flattens attacks, with the boost capped where the synth partial starts
     near 0 (Violin 2 p2 L43, Panpipes p2 T17).
-  - *Unmeasured:* that OscConfig 1 runs A and B at once on the DOC. The ERS table lists 0–2 as free
-    running and 3–5 as swap; check with docscope first, a day's work at most.
+  - *Measured 2026-11-22* (`just midisynth-osctest`, docs/iigs-midisynth.md "Measured: OscConfig on the DOC"):
+    OscConfig 1 runs A (one-shot) and B (free-run loop) from the same note-on.
 - **2b `detuned-rom-attack`:** on `pairs-detuned` (if the user likes it):
   - generator 1 keeps the two detuned one-cycle loops (OscConfig 0);
   - generator 2 plays the baked attack (OscConfig 2) with its own envelope (rate-31 attack, its TVA
