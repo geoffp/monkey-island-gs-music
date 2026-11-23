@@ -97,6 +97,17 @@ dry = true
 rom_loops = true
 folder = "Pairs.Together"
 
+[profiles.pairs-hybrid]   # trial (2026-11-22): the design per sound, to keep the MT-32's stereo image without lone odd
+per_song = "hybrid"       # generators (msbank.hybrid_parts): beating pairs stay pairs on one side; lopsided pairs (either
+rom_attacks = true        # generator alone far from the whole sound) become `single`, panned as the MT-32 (except with a
+thin = true               # ROM attack: Marimba stays pairs, one side); the rest stay split pairs. Else pairs-rom-attack.
+stereo = true
+doc_volume = true
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Pairs.Hybrid"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

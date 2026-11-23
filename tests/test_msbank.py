@@ -78,3 +78,26 @@ def test_beats_only_for_small_detune_folded_to_octaves():
     assert not mb.beats(timbre(0, 0, 0, 0), [a, b], 60)        # the same pitch
     assert not mb.beats(timbre(0, 0, 7, 0), [a, b], 60)        # a fifth apart
     assert not mb.beats(timbre(0, 0, 0, 3), [a], 60)           # one generator
+
+
+def test_hybrid_parts_picks_the_design_per_sound(monkeypatch):
+    from types import SimpleNamespace
+    from migs import msbank, msrompcm
+    pairs = [msbank.Part(0b0011, None), msbank.Part(0b0100, None)]
+    single = [msbank.Part(0b0111, None)]
+    monkeypatch.setattr(msbank, "sample_parts", lambda m, design, *a, **k: pairs if design == "pairs" else single)
+    monkeypatch.setattr(msbank.mt32rom.Timbre, "unpack", staticmethod(lambda b: None))
+    ctrl = SimpleNamespace(timbre_bytes=lambda p: b"")
+    m = {"program": 104, "key": 60, "name": "X", "slot": 2}
+    q = lambda *a: None
+
+    def run(beat, alone):
+        monkeypatch.setattr(msbank, "beats", lambda t, ps, k: beat)
+        it = iter(alone)
+        monkeypatch.setattr(msbank, "alone_db", lambda *a: next(it))
+        return msbank.hybrid_parts(m, ctrl, None, 2.0, q)
+    assert run(True, []) == (pairs, True)                    # beating: pairs, one side
+    assert run(False, [-15.0, -12.0]) == (pairs, False)      # both alone like the sound: split
+    assert run(False, [-15.0, 3.0]) == (single, False)       # lopsided: single, panned
+    pairs[0] = msbank.Part(0b0011, None, msrompcm.OSC_BOTH)
+    assert run(False, [-15.0, 3.0]) == (pairs, True)         # lopsided with a ROM attack: pairs, one side

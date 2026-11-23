@@ -42,7 +42,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import games, msdetuned, mskeys, msrompcm, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
+from . import docsim2, games, msdetuned, mskeys, msrompcm, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -58,7 +58,8 @@ QUIET_PART = 10 ** (-30 / 20)   # a part this far below the loudest is left out
 # The highest key a sample-mode attack can be sampled at: even at the DOC's rate it must play
 # at most 16x slower than B0 there (octave 0 is t = -4; midisynth_tuning.encode).
 MAX_SAMPLED_KEY = math.floor(69 + 12 * (math.log2(dt.DOC_RATE / dt.B0) + 4)) - 1
-DESIGNS = ("single", "pairs", "best")
+DESIGNS = ("single", "pairs", "best", "hybrid")
+ODD_ALONE_DB = -10.0    # hybrid: a generator alone further than this from the whole sound (docsim2) is odd heard alone
 SCORE_HOLD, SCORE_SECONDS = 1.0, 2.0     # the scored note: held 1 s, heard for 2 s
 
 
@@ -236,10 +237,60 @@ def score_db(m: dict, parts: list[Part], render_note, seconds: float = SCORE_SEC
     return float(np.mean(out))
 
 
+def alone_db(m: dict, mask: int, ctrl: mt32rom.ControlRom, render_note) -> float:
+    """docsim2 distance (dB) of the partials in `mask` alone against the whole timbre, both
+    Munt renders of the slot's key, held SCORE_HOLD, heard SCORE_SECONDS. Each is RMS-normalised,
+    so a quiet generator alone scores far off: it sounds unlike the instrument."""
+    from .audio import onset
+    n = int(SCORE_SECONDS * docsim2.DOC_RATE)
+
+    def pattern(x):
+        x = docsim2.to_doc_rate(x, SR)
+        x = x[onset(x):]
+        return docsim2.loudness_pattern(np.pad(x, (0, max(0, n - len(x))))[:n])
+    k = m["key"]
+    full = pattern(render_note(program=m["program"], key=k, hold=SCORE_HOLD))
+    part = pattern(render_note(program=0, key=k, hold=SCORE_HOLD, timbre=mt32rom.with_partials(ctrl.timbre_bytes(m["program"]), mask)))
+    return docsim2.amp_db(docsim2.distance(full, part, mod_weight=1.0, live_weight=0.2))
+
+
+def hybrid_parts(m: dict, ctrl: mt32rom.ControlRom, render_note, hold: float, log=print, rom_pcm=None,
+                 rom_loops=None, rom_attacks: bool = False) -> tuple[list[Part], bool]:
+    """Design `hybrid` (trial `pairs-hybrid`): (parts, keep both generators on one side).
+    A pairs sound whose generators beat stays pairs, together. One where either generator
+    alone is odd (alone_db above ODD_ALONE_DB: lopsided sounds, the quiet generator 14-27 dB
+    down) becomes `single` (the whole sound in generator 1, copied to generator 2 by msstereo,
+    so it pans as the MT-32 does), unless it has a ROM attack (stays pairs, together). Else
+    split pairs."""
+    pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log, rom_loops, rom_attacks)
+    if len(pairs) != 2 or m["program"] >= 128:
+        return pairs, False
+    if beats(mt32rom.Timbre.unpack(ctrl.timbre_bytes(m["program"])), pairs, m["key"]):
+        log(f"    {m['name']:<12} hybrid: pairs, beating: together")
+        return pairs, True
+    ds = [alone_db(m, p.mask, ctrl, render_note) for p in pairs]
+    got = ", ".join(f"gen {i + 1} alone {d:.1f} dB" for i, d in enumerate(ds))
+    if max(ds) <= ODD_ALONE_DB:
+        log(f"    {m['name']:<12} hybrid: pairs, split ({got})")
+        return pairs, False
+    if any(p.osc == msrompcm.OSC_BOTH for p in pairs):
+        log(f"    {m['name']:<12} hybrid: pairs with a ROM attack, together ({got})")
+        return pairs, True
+    log(f"    {m['name']:<12} hybrid: single ({got})")
+    return sample_parts(m, "single", ctrl, render_note, hold, rom_pcm, log), False
+
+
 def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
-                 log=print, rom_pcm=None, rom_loops=None, rom_attacks: bool = False) -> list[Part]:
+                 log=print, rom_pcm=None, rom_loops=None, rom_attacks: bool = False,
+                 together: set | None = None) -> list[Part]:
     """The parts for a slot: the design's, or for `best` whichever of single and pairs scores
-    closer to Munt (score_db)."""
+    closer to Munt (score_db), or for `hybrid` hybrid_parts' (the slot added to `together` when
+    its generators must share a side)."""
+    if design == "hybrid":
+        parts, one_side = hybrid_parts(m, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks)
+        if one_side and together is not None:
+            together.add(m["slot"])
+        return parts
     if design != "best":
         return sample_parts(m, design, ctrl, render_note, hold, rom_pcm, log, rom_loops, rom_attacks)
     single = sample_parts(m, "single", ctrl, render_note, hold, rom_pcm, log)
@@ -280,8 +331,9 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
-    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks) for m in spec["melodic"]
-               if m["slot"] not in stereo_render}
+    together: set[int] = set()
+    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks, together)
+               for m in spec["melodic"] if m["slot"] not in stereo_render}
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
     waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
@@ -303,7 +355,7 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
     insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
     beating = {m["slot"] for m in spec["melodic"] if m["slot"] in melodic and m["program"] < 128 and beats(
-        mt32rom.Timbre.unpack(ctrl.timbre_bytes(m["program"])), melodic[m["slot"]], m["key"])}
+        mt32rom.Timbre.unpack(ctrl.timbre_bytes(m["program"])), melodic[m["slot"]], m["key"])} | together
     programs: dict[int, int] = {}
     drums: dict[int, list[int]] = {}
     for m in spec["melodic"]:
@@ -461,10 +513,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.stereo:
             kept = {sl: bank.instruments[sl] for sl in sr_slots}    # placed by their own render
             placed = stereo_bank(bank, [(notes, chan_prog, pans)], programs, drums, ctrl,
-                                 beating=beating if args.keep_beating else set(), together=args.pairs_together)
+                                 beating=beating if args.keep_beating or args.design == "hybrid" else set(),
+                                 together=args.pairs_together)
             for sl, inst in kept.items():
                 bank.instruments[sl] = inst
-            print(("    beating pairs kept on one side: " if args.keep_beating else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
+            print(("    pairs kept on one side: " if args.keep_beating or args.design == "hybrid" else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
             print("    stereo (left share): " + ", ".join(
                 f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
         if args.doc_volume:

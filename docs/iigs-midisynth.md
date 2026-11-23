@@ -412,6 +412,26 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - **Cost on the IIgs:** none. Only the wavelists' Stereo fields change, with the same oscillators and envelopes.
 - **Status:** a trial on top of `pairs-rom-attack` (ROM attacks, dry, ROM loops): folder `Pairs.Together` on `MI.MS.PO`. Not heard.
 
+## Design per sound (`per_song = "hybrid"`, trial profile `pairs-hybrid`, 2026-11-22)
+- **Why:** `pairs-together` narrows the stereo image (user: "the loss of stereo imaging is a bummer"). A blend (each side 60/40 of both generators) can't be played: the DOC can't pan, and MIDI Synth has one Stereo field per wavelist, so a generator's two oscillators share a side. A blend would have to be baked into the waves, under the wrong generator's envelope. So the user chose a design per sound (2026-11-22).
+- **Measured first** (`msbank.alone_db`: docsim2 distance, RMS-normalised, of each generator alone against the whole timbre, both Munt dry renders at the slot's key; lower is closer). MI1's 2-generator `pairs` sounds:
+  - *lopsided:* one generator 14–27 dB quieter. The loud one alone is close (−13 to −37 dB) and the quiet one far off (−0.6 to +4 dB). These are Marimba, Fantasy, Vibe 1, Trombone 1/2, Fr Horn 1, Sax 1, BottleBlow, Violin 2 and Shakuhachi, plus Ice Rain (9.6 dB apart). Split, the quiet one is the odd lone tone in one ear.
+  - *balanced and beating:* Elec Org 2, Pipe Org 2, Str Sect 3, Syn Brass4, Fretless 2 (both −5 to −20 dB).
+  - *balanced, not beating:* Elec Bass1 only (−13.6 and −17.1 dB).
+- **Rule** (`msbank.hybrid_parts`, `ODD_ALONE_DB = −10`):
+  - Generators that beat (`beats`) stay pairs, on one side.
+  - Either generator alone above −10 dB: `single` (the whole sound in generator 1, copied to generator 2 by msstereo, so it pans as the MT-32 does). The exception is a sound with a ROM attack, which stays pairs, on one side.
+  - Otherwise split pairs.
+- **What MI1 got** (`build/monkey/seq/pairs-hybrid/build.log`, slots over the 16 songs):
+  - `single`: BottleBlow ×3, Fantasy, Ice Rain, Sax 1, Taiko, Violin 2;
+  - split pairs: Elec Bass1;
+  - pairs on one side, beating: Elec Org 2 ×10, Trombone 1 ×4, Fr Horn 1 ×2, Trombone 2 ×2, Vibe 1 ×2, and Fretless 2, Pipe Org 2, Shakuhachi, Str Sect 3, Syn Brass4 ×1 each;
+  - pairs on one side, ROM attack: Marimba ×8.
+  Several beating sounds are lopsided too (Trombone 1/2, Fr Horn 1, Vibe 1, Shakuhachi). Their quiet partner is 14–26 dB down, so the beating is shallow. `single` would centre them but lose it: not tried.
+- **Lost:** the `single` sounds lose their quiet partials' own envelope and loop (baked into generator 1's, 14–27 dB down).
+- **Cost on the IIgs:** the same voices, two generators each. The `single` copies run generator 2 as `single` profiles do. Stereo fields and waves differ. Voices not re-checked on the DOC (`midisynth-stealcheck`): unmeasured.
+- **Status:** a trial on `pairs-rom-attack` (ROM attacks, dry, ROM loops): folder `Pairs.Hybrid` on `MI.MS.PO`. Not heard.
+
 ## ROM envelopes (`rom_envelope = true`, trial profile `pairs-rom-env`, 2026-11-21)
 - **What:** the user asked (2026-11-21) whether envelopes come from the ROM. Until then every melodic generator's EnvelopeRec was fitted to the RMS contour of its Munt render (`mt32bank.fit_envelope`). With `msbank --rom-envelope` they come from the MT-32's own TVA data for the generator's partials (`src/migs/mt32tva.py`):
   - Munt's envelope rules run on the ROM timbre at the slot's sampled key, velocity 100, held 2 s, times each PCM partial's own sample contour from the PCM ROM. The semantics and the check against Munt are in docs/mt32-rom.md, "TVA envelopes".
