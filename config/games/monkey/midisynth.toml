@@ -68,6 +68,17 @@ dry = true
 rom_loops = true
 folder = "Pairs.Hybrid"
 
+[profiles.hybrid-real]    # trial (2026-11-23): pairs-hybrid for a real IIgs. MIDI Synth writes the DOC volume
+per_song = "hybrid"       # register at most 125 and scales it linearly by velocity, CC7 and envelope, so a
+rom_attacks = true        # third of the notes peaked at register 27 or under, where the real chip's curve is
+thin = true               # all but silent (docs/iigs-midisynth.md "Real levels"). Each note's level goes in its
+real_levels = true        # velocity instead, through the measured curve (msvolume.real_levels; replaces
+stereo = true             # doc_volume). Quiet parts come out too loud in emulators, whose DOC is linear.
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Hybrid.Real"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

@@ -446,7 +446,10 @@ Heard (the user): "the bass in voodoo lady sounds gross and bad" (MI165, Elec Ba
   | MI159 | Chorale | −11.0 dB | −11.0 dB |
   | MI163 | Sax 1 | −20.5 dB | −20.5 dB |
 
-  Fretless 2 is still more than twice Munt's centroid: not yet explained.
+  Fretless 2 is still more than twice Munt's centroid. **Explained (2026-11-23): the 8-bit floor, not a pitch or loop fault.** With both fixes its harmonics 1–8 match Munt's within about 2 dB (MI162, keys 31, 36, 43); the excess is a flat floor above 2 kHz at −45 to −48 dB of the note (Munt: −54 to −64).
+  - Its loops' high bins sit exactly at 8-bit rounding noise: −38.0 and −37.1 dB per bin measured, −37.9 expected for 1024 bytes. The loops already peak at 125–126 of 127 (generator 2's loop at 81, scaled with its louder attack). A centroid weighted by magnitude makes a flat floor look large on a sound this dark (over 99% of its energy below 500 Hz).
+  - Shaped quantisation can't move it: the band the sound occupies is 17–40 of a loop's 512 bins, too few to absorb the error. A trial (rounding projected onto the low harmonics) changed the floor by −0.3 dB.
+  - The attack adds images in its first 50 ms (above 8 kHz: −37 to −45 dB), as it is 2048 bytes stepped at about 17 kHz. A 4096-byte attack at the DOC rate lowered that by 5–11 dB at keys 31 and 36 but raised it 5 dB at key 43, which then steps faster than the output rate. Not adopted.
 - **Status:** heard 2026-11-23 against `Pairs.Hybrid` (the user): "hybrid.loops is waaaaay better". Promoted: `msbank` cuts every saw part's loop at half its nominal pitch and widens low loops in every per-song profile; the flags `saw_period`/`wide_loops` and the profile `hybrid-loops` are gone. `hybrid_parts` still compares parts at their nominal pitch, as in the trial. **Cost on the IIgs:** none; only the wave data and tuning change. DOC RAM: up to 3 KB more per sound.
 
 
@@ -638,6 +641,7 @@ Stage 2a of plans/midisynth-rom-pcm.md, on `pairs` (with `dry` and `rom_loops`).
   | gain 0 | 16 | 28 | 44 | 57 | 71 | 86 | 100 | 114 | 125 |
 
   Gain 4: velocity 1 gives 48, 64 gives 88, 127 gives 125. Gain 10: always 128, where the register saturates.
+  Gain 0 at vol 64 (2026-11-23, in the gain-10 slot): velocity 1 → 16, 16 → 16, 32 → 22, 48 → 28, 64 → 35, 80 → 43, 96 → 50, 112 → 57, 127 → 62. That is half of vol 127's at every velocity: the register is the volume times the gain's velocity table, then the floor of 16.
 - **CC7** (vol 127, velocity 127): 127 gives 125, 96 gives 94, 64 gives 62, 32 gives 31, 16 gives 15, 1 gives 7, 0 gives 7.
 - **Sustain level** scales the same way (sustain 96 gives 94, 64 gives 62, 32 gives 31).
 - **So** the register is about the wavelist volume times a velocity factor times CC7, all linear, with a minimum of 16. That is the DOC's own volume scale, which on real hardware isn't linear (`config/doc-volume.toml`, docs/es5503.md).
@@ -646,6 +650,30 @@ Stage 2a of plans/midisynth-rom-pcm.md, on `pairs` (with `dry` and `rom_loops`).
   - Quiet in emulators, whose DOC is linear, by design.
   - Not heard, and not measured on real hardware.
   - **Cost on the IIgs:** none; only the bank's volume values change.
+
+## Real levels (trial profile `hybrid-real`, folder `Hybrid.Real`, 2026-11-23)
+The user asked to double-check every note's volume, given that we correct for a real DOC's volume curve.
+- **The audit.** Every note of the 16 songs, through MIDI Synth's measured register model (above: volume × the velocity gain's table × CC7 × envelope level, floor 16, at most 125 at full scale) and the real chip's measured curve (`config/doc-volume.toml`, per register at MOD × 1020/256).
+  - **MIDI Synth uses only half of the DOC's volume range.** Its loudest register, 125, is MOD 31 on NTP's scale: 7.7 dB below the chip's top, at the start of the curve's steep part. Velocity (our banks: gain 4), CC7 and the envelope then scale it down linearly, into the foot. MI1's CC7s are 50–127, and MI1's velocities are mostly 16–90.
+  - **Today's banks (`pairs-hybrid`, with `doc_volume`):** of 10,635 notes, the median peaks at register 32; 32% at 27 or under, which is NTP's audible floor; 19% at 23 or under, in the null (−52 dB). Whole parts sit there: MI152's Marimba (median register 15), MI159's Elec Org 2 and Chorale, MI162's Xylophone and BottleBlow, and Kit A in several songs.
+  - **Checked in GSSquared** (`midisynth-stealcheck` logs of MI160): the registers MIDI Synth wrote were 0.9–1.0 of the model for sounds that sustain. Sounds that decay before the next 17 ms sample read lower (Acou Bass2 0.56, Fantasy 0.30).
+  - **`doc_volume` can't fix it, and its scale is off.** It remaps only the wavelist volume, which velocity, CC7 and the envelope then scale linearly. It also reads a register v as MOD v/2, where NTP's register is MOD × 4. Note by note against the uncorrected bank on an emulator (a linear DOC), `pairs-hybrid` on the real curve peaks a median 11 dB too low (10–90%: −19.8 to −1.1 dB), with 83% of notes more than 3 dB off. Held levels are more than 3 dB off for 36% of notes whose held level is within 30 dB of the song's loudest; the floor keeps tails up (Marimba +6.9 dB, Acou Bass2 +6.2).
+  - **Against Munt** (a velocity and CC7 render of each sound at its median key): on a linear DOC, the uncorrected bank follows Munt's velocity response within about 2 dB per sound. The remaining offsets per sound come from sampling, not from velocity.
+- **The trial `real_levels`** (msbank `--real-levels`, replaces `--doc-volume`; `msvolume.real_levels`, tests in `tests/test_msvolume.py`):
+  - Each note's level is carried by its velocity, at velocity gain 0, which reaches registers 16–125 at volume 127.
+  - Each note's intended level is its linear register: what an emulator plays from the uncorrected bank, at velocity gain 4, its CC7 and the envelope's peak.
+  - The song is raised so its loudest note is register 125 (+4.1 to +8.6 dB). Each note then gets the register whose measured level is the same distance below register 125's.
+  - CC7 becomes 127. Every zone's loudest oscillator plays at volume 127, and the envelope's peak level is 127.
+  - The other oscillators (the quieter generator, stereo halves) and the envelope levels go through the curve at the slot's median note register.
+  - Each envelope segment's rate is re-picked so its level on the real chip follows the linear segment, to 40 dB below the peak (`_matched_rate`). A ramp to 0 that kept its time fell into the foot early: Acou Bass2 was −16 dB over 0.6–1.0 s. So fades get longer: Acou Bass2's decay goes from 1.05 s to about 2.1 s.
+  - It runs before thinning, so msthin plans voices with these envelopes. msthin still judges "faded" (12 dB) on envelope level × velocity, which is now in register terms: a note counts as faded later than it sounds.
+- **Measured (offline, note by note; real curve for the trial, linear DOC for the intended level; dB re each song's loudest note):**
+  - Peaks: median −0.4 dB, 10–90% −1.6 to +0.1. No note is more than 3 dB off (`pairs-hybrid`: 83%).
+  - Held levels within 30 dB of the song's loudest: median −0.1 dB, 10–90% −1.4 to +0.2, and 2% of notes more than 3 dB off (`pairs-hybrid`: 36%). The worst are Fantasy (−3.8 dB: its slow attack ramp is in the foot longer), Taiko (−1.6) and Acou Bass2 (−1.3).
+  - Notes peaking at register 27 or under: none (the uncorrected bank: 21–47% per song). Median peak register per song: 55–108 (uncorrected: 17–47).
+- **In GSSquared** (`just midisynth-stealcheck "160" "pairs-hybrid hybrid-real"`): MIDI Synth writes the modelled registers. Sustaining sounds read 0.94–0.99 of the model, the logged median peaks are 45–84 (`pairs-hybrid`: 11–45), and every CC7 is 127. Steals in MI160: dropped 0 (`pairs-hybrid` 0), held 1 (4), release 10 (16), cut 4 (5).
+- **Thinning cost:** the longer fades hold voices longer. Over all songs msthin drops 1408 notes against 1269 (drum hits 441 against 400), and cuts 148 s of tails against 112 s.
+- **Status:** not heard. In emulators, whose DOC is linear, quiet parts come out too loud and the whole mix is compressed; it is meant for a real IIgs. **Cost on the IIgs:** none. It writes the same events with other velocity and CC7 values, plus other bank volumes and envelope bytes.
 
 ## Measured: steals and release tails on the DOC (2026-11-21)
 `just midisynth-stealcheck "160 162 163" "best-thin best"` (`src/migs/midisynth_stealcheck.py`, tests in `tests/test_midisynth_stealcheck.py`) builds `MI.MSSTEAL.PO` (MSPLAY with only those songs and profiles) and boots it in GSSquared v1.1.0 at 7.159 MHz. It plays each song through the MSPLAYMB mailbox and samples all 32 oscillators about every 17–33 ms into `build/monkey/seq/stealcheck/<profile>/MI<n>.jsonl`. `analyse` re-reads the logs (`report.txt`).

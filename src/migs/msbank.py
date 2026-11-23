@@ -504,6 +504,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --stereo: every pairs instrument keeps both generators on one side (msstereo.place)")
     ap.add_argument("--doc-volume", action="store_true",
                     help="remap wavelist volumes through the real DOC's measured volume curve (msvolume.py)")
+    ap.add_argument("--real-levels", action="store_true",
+                    help="trial: carry every note's level in its velocity, through the real DOC's measured curve "
+                         "(msvolume.real_levels; instead of --doc-volume)")
     ap.add_argument("--stereo-render", action="store_true",
                     help="sample each melodic sound not panned hard from Munt's stereo render: generator 1 the left "
                          "channel, generator 2 the right, long loops for sounds that beat (msstereorender.py)")
@@ -523,6 +526,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
     ap.add_argument("--cache", type=Path, default=Path("build/cache/mt32samples"))
     args = ap.parse_args(argv)
+    if args.real_levels and args.doc_volume:
+        ap.error("--real-levels replaces --doc-volume")
     if args.detuned and not args.stereo_render:
         ap.error("--detuned needs --stereo-render")
     game = games.load(args.game)
@@ -567,6 +572,9 @@ def main(argv: list[str] | None = None) -> int:
         if shifts:
             print("    keys moved into 36-96 (tuning follows): " + ", ".join(
                 f"{bank.instruments[sl].name.strip()} {sh:+d}" for sl, sh in sorted(shifts.items())))
+        if args.real_levels:      # before thinning: msthin plans voices with the real envelopes
+            seq, bank, lrep = msvolume.real_levels(seq, bank)
+            print(f"    real levels: {lrep.line()}")
         (args.out_dir / f"{name}.BNK").write_bytes(bank.to_bytes())
         (args.out_dir / f"{name}.WAV").write_bytes(wb.to_bytes())
         if args.thin:

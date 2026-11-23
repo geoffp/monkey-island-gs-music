@@ -7,7 +7,8 @@ build remaps its volumes through the measured curve. To do the same for MIDI Syn
 need the register MIDI Synth writes. VOLTEST.SEQ plays one square-wave instrument per step,
 each step a note held 0.5 s and 0.3 s apart (`STEPS`):
 - wavelist volume 0-127 (velocity gain 4, as our banks), at velocity 127 and 100;
-- velocity 1-127 at volume 127, for velocity gains 4, 0 and 10;
+- velocity 1-127 at volume 127, for velocity gains 4 and 0, and at volume 64 for gain 0
+  (gain 10, always 128, was measured on 2026-11-21 in this slot);
 - CC7 127-0 at volume 127, velocity 127;
 - sustain levels 96, 64, 32 (read once the decay has settled).
 
@@ -49,13 +50,14 @@ class Step(NamedTuple):
 def instruments() -> tuple[list[tuple[str, int, int, int]], list[Step]]:
     """([(name, volume, velocity gain, sustain)] per slot, the steps)."""
     slots = [(f"vol {v}", v, 4, 127) for v in VOLUMES]
-    slots += [("gain 0", 127, 0, 127), ("gain 10", 127, 10, 127)]
+    slots += [("gain 0", 127, 0, 127), ("g0 vol 64", 64, 0, 127)]   # gain 10 (always 128) measured 2026-11-21
     slots += [(f"sus {s}", 127, 4, s) for s in SUSTAINS]
     assert len(slots) <= INSTRUMENTS
     full = VOLUMES.index(127)
     steps = [Step(f"vol {v} vel {vel}", i, vel) for vel in (127, 100) for i, v in enumerate(VOLUMES)]
     steps += [Step(f"gain 4 vel {vel}", full, vel) for vel in VELOCITIES]
-    steps += [Step(f"gain {g} vel {vel}", slot, vel) for slot, g in ((11, 0), (12, 10)) for vel in VELOCITIES]
+    steps += [Step(f"gain 0 vel {vel}", 11, vel) for vel in VELOCITIES]
+    steps += [Step(f"gain 0 vol 64 vel {vel}", 12, vel) for vel in VELOCITIES]
     steps += [Step(f"cc7 {c}", full, 127, c) for c in CC7S]
     steps += [Step(f"sus {s}", 13 + i, 127) for i, s in enumerate(SUSTAINS)]
     return slots, steps
