@@ -66,6 +66,19 @@ dry = true
 rom_loops = true
 folder = "Pairs.Hybrid"
 
+[profiles.hybrid-loops]   # trial (2026-11-22): pairs-hybrid, a saw part's loop cut at half its nominal pitch
+per_song = "hybrid"       # (msbank.part_f0 saw_period: LA32 saws start an octave down). User, of MI165's
+rom_attacks = true        # Elec Bass1: "the bass in voodoo lady sounds gross and bad" (its octave saw p2 is
+thin = true               # really at the key's pitch; its loop was half a period, an octave high and buzzy)
+saw_period = true
+wide_loops = true         # and low sounds' loops resampled longer (msbank.widened)
+stereo = true
+doc_volume = true
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Hybrid.Loops"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

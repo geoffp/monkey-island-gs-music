@@ -47,7 +47,7 @@ from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
 from .midisynth import INSTRUMENT_SIZE, INSTRUMENTS, Bank, Instrument, WaveBank, wavelist
-from .mt32bank import (FIRST_PAGE, GEN2_OFF, OSC_FREE, OSC_SWAP, Melodic, _volume, kit_instrument, kit_layouts,
+from .mt32bank import (FIRST_PAGE, GEN2_OFF, LOOP_BYTES, OSC_FREE, OSC_SWAP, Melodic, _volume, kit_instrument, kit_layouts,
                        sample_drum, sample_melodic)
 from .munt import SR, render
 from .ntpsong import program_of, read_notes
@@ -85,7 +85,7 @@ def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str) -> dict:
         base = dict(by_prog.get(p, {}))
         ks = sorted(keys)
         base.update(slot=slot, program=p, covers=[p], key=min(MAX_SAMPLED_KEY, int(statistics.median_low(keys))),
-                    score_keys=sorted({ks[len(ks) // 4], ks[3 * len(ks) // 4]}),
+                    score_keys=sorted({ks[len(ks) // 4], ks[3 * len(ks) // 4]}), low_key=ks[0],
                     name=mt32.MT32_PRESET_NAMES[p] if p < 128 else base.get("name", f"timbre {p}"))
         melodic.append(base)
     drums = []
@@ -109,10 +109,40 @@ def parts_of(t: mt32rom.Timbre) -> list[int]:
     return [sum(1 << q.index for q in ps)]
 
 
-def part_f0(t: mt32rom.Timbre, mask: int, key: int) -> float:
-    """The pitch a part sounds at: its lowest partial's key + coarse + fine."""
-    lo = min((q for q in t.partials if (mask >> q.index) & 1), key=lambda q: q.coarse * 100 + q.fine)
-    return 440 * 2 ** ((key - 69 + lo.coarse + lo.fine / 100) / 12)
+def part_f0(t: mt32rom.Timbre, mask: int, key: int, saw_period: bool = False) -> float:
+    """The pitch a part sounds at: its lowest partial's key + coarse + fine. With `saw_period`
+    (trial `saw_period`), a synth saw partial counts an octave lower: LA32 starts a saw an octave
+    below its nominal pitch (Munt TVP.cpp calcBasePitch: "Sawtooth waves are effectively double
+    the frequency of square waves"), and a part may repeat only there. MI165's Elec Bass1 p2
+    (SAW, coarse +12, keyfollow 16) sounds at the key, not an octave up, so its loop was cut
+    at half its period and played an octave high (docs/iigs-midisynth.md "Saw partials").
+    A loop of two nominal cycles is seamless either way."""
+    shift = lambda q: q.coarse * 100 + q.fine - (1200 if saw_period and not q.pcm and q.wave == 1 else 0)
+    lo = min((q for q in t.partials if (mask >> q.index) & 1), key=shift)
+    return 440 * 2 ** ((key - 69 + shift(lo) / 100) / 12)
+
+
+WIDE_LOOP_MAX = 2048   # wide_loops: a loop grows to at most this
+
+
+def widened(s: Melodic, low_key: int) -> Melodic:
+    """Trial `wide_loops`: a 256-byte loop resampled (band-limited, periodic) to the power of
+    two that the DOC steps through at about its output rate at `low_key`, the lowest the song
+    plays it, at most WIDE_LOOP_MAX. Below that rate the DOC holds each byte for one or two
+    output samples unevenly (no interpolation): MI165's Elec Bass1 at 55 Hz stepped its loop
+    at 7-14 kHz, with energy above 4 kHz at -34 dB of the note against Munt's -61; a 1 KB
+    loop gives -45 dB, 2 KB -46 (the 8-bit floor; docs/iigs-midisynth.md "Saw partials")."""
+    if len(s.loop.data) != LOOP_BYTES:
+        return s
+    need = dt.DOC_RATE * s.loop_cycles / (440 * 2 ** ((low_key - 69) / 12))
+    n = LOOP_BYTES
+    while n < need and n < WIDE_LOOP_MAX:
+        n *= 2
+    if n == LOOP_BYTES:
+        return s
+    x = np.frombuffer(s.loop.data, dtype=np.uint8).astype(np.float64) - 128
+    y = np.fft.irfft(np.fft.rfft(x), n) * (n / LOOP_BYTES)
+    return replace(s, loop=Wave(s.loop.name, bytes(np.clip(np.round(y + 128), 1, 255).astype(np.uint8))))
 
 
 def env_text(e: bytes) -> str:
@@ -201,7 +231,7 @@ def _sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, h
         part_tb = mt32rom.with_partials(tb, mask)
         pm = {**m, "name": f"{m['name'][:12]} {i + 1}"}
         out.append(Part(mask, sample_melodic(pm, lambda _tb=part_tb, **kw: rn(_tb=_tb, **kw), hold,
-                                             f0=part_f0(t, mask, m["key"]))))
+                                             f0=part_f0(t, mask, m["key"], m.get("saw_period", False)))))
     loudest = max(p.s.loudness for p in out)
     return [p for p in out if p.s.loudness >= loudest * QUIET_PART] or out
 
@@ -308,9 +338,10 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
         s = p.s
         vol = _volume(s.loudness, loudest)
         ta = dt.encode(dt.tuning_for(s.rate, s.spec["key"], s.attack.size_code))
-        tl = dt.encode(dt.single_cycle_tuning(s.loop_cycles))
+        # the loop's `loop_cycles` nominal cycles in its bytes, at any size (wide_loops)
+        tl = dt.encode(dt.tuning_for(440 * len(s.loop.data) / s.loop_cycles, 69, s.loop.size_code))
         gens.append((s.env, [wavelist(127, p.osc, (pages[s.attack.name], s.attack.size_code, vol, *ta),
-                                      (pages[s.loop.name], 0, vol, *tl))]))
+                                      (pages[s.loop.name], s.loop.size_code, vol, *tl))]))
     if len(gens) == 1:
         gens.append((GEN2_OFF, [wavelist(127, OSC_FREE, silence, silence)]))
     return Instrument.build(name, gens[0], gens[1])
@@ -334,6 +365,12 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     together: set[int] = set()
     melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks, together)
                for m in spec["melodic"] if m["slot"] not in stereo_render}
+    for m in spec["melodic"]:
+        if m.get("wide_loops") and m["slot"] in melodic:
+            melodic[m["slot"]] = [Part(p.mask, widened(p.s, m["low_key"]), p.osc) for p in melodic[m["slot"]]]
+            sizes = [len(p.s.loop.data) for p in melodic[m["slot"]]]
+            if any(n > LOOP_BYTES for n in sizes):
+                log(f"    {m['name']:<12} wide loops: {' + '.join(map(str, sizes))} bytes (lowest key {m['low_key']})")
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
     waves = [silence_wave, *(w for ps in melodic.values() for p in ps for w in (p.s.attack, p.s.loop)),
@@ -458,6 +495,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--design", choices=DESIGNS, default="single")
     ap.add_argument("--thin", action="store_true",
                     help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
+    ap.add_argument("--saw-period", action="store_true",
+                    help="cut a saw part's loop at half its nominal pitch (part_f0 saw_period)")
+    ap.add_argument("--wide-loops", action="store_true",
+                    help="resample low sounds' 256-byte loops longer (widened)")
     ap.add_argument("--stereo", action="store_true",
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
     ap.add_argument("--keep-beating", action="store_true",
@@ -500,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
         name = f"{game.prefix}{sid}"
         notes, chan_prog = read_notes(path)[:2]
         spec = song_spec(shared, notes, chan_prog, name)
+        if args.saw_period or args.wide_loops:
+            spec = {**spec, "melodic": [{**m, "saw_period": args.saw_period, "wide_loops": args.wide_loops}
+                                        for m in spec["melodic"]]}
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''}{', dry' if args.dry else ''})")
         pans = channel_pans(mido.MidiFile(path))
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}

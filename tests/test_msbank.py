@@ -101,3 +101,29 @@ def test_hybrid_parts_picks_the_design_per_sound(monkeypatch):
     assert run(False, [-15.0, 3.0]) == (single, False)       # lopsided: single, panned
     pairs[0] = msbank.Part(0b0011, None, msrompcm.OSC_BOTH)
     assert run(False, [-15.0, 3.0]) == (pairs, True)         # lopsided with a ROM attack: pairs, one side
+
+
+def test_a_low_loop_is_widened_to_the_doc_rate_and_keeps_its_wave():
+    import numpy as np
+    from migs.docram import Wave, to_doc
+    from migs.msbank import widened
+    from migs.mt32bank import Melodic
+    cyc = np.sin(2 * np.pi * np.arange(256) / 256) * 0.5
+    s = Melodic({}, Wave("a", bytes([128]) * 256), Wave("l", to_doc(cyc, 1.0)), 10000.0, 1.0, b"", 1.0, 100.0)
+    assert widened(s, 69).loop.data == s.loop.data                 # 440 Hz: 256 B already steps fast enough
+    w = widened(s, 33)                                               # 55 Hz: 26 kHz / 55 = 478 B -> 512
+    assert len(w.loop.data) == 512 and w.loop_cycles == 1.0
+    y = np.frombuffer(w.loop.data, np.uint8).astype(float) - 128
+    assert abs(y[128] - y.max()) <= 1 and min(w.loop.data) >= 1   # the same sine, no 0 bytes (0 halts)
+    assert len(widened(s, 10).loop.data) == 2048                     # capped
+
+
+def test_a_saw_part_loops_at_half_its_nominal_pitch():
+    from migs.msbank import part_f0
+    from migs.mt32rom import Partial
+    import dataclasses
+    fields = {f.name: 0 for f in dataclasses.fields(Partial)}
+    saw = Partial(**{**fields, "index": 1, "pcm": False, "wave": 1, "coarse": 12, "fine": 0})
+    t = type("T", (), {"partials": [saw]})()
+    assert abs(part_f0(t, 2, 57) - 440.0) < 0.01                    # nominal: key + 12
+    assert abs(part_f0(t, 2, 57, saw_period=True) - 220.0) < 0.01   # LA32 saw: an octave lower

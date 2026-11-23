@@ -425,7 +425,31 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet. On the emulated DOC it doesn't steal pitched notes in MI160, MI162 or MI163 ("Measured: steals and release tails on the DOC"); since the key fixes of 2026-11-21 its kits sound longer and it loses a few short pieces of held notes (same section); rule 3a removed most of those the same day.
 - **Cost on the IIgs:** fewer notes for MIDI Synth to play, so no extra CPU.
 
-## Stereo (`stereo = true`, profile `best-stereo`, 2026-11-20)
+## Saw partials and low loops (trial profile `hybrid-loops`, folder `Hybrid.Loops`, 2026-11-22)
+Heard (the user): "the bass in voodoo lady sounds gross and bad" (MI165, Elec Bass1, `Pairs.Hybrid`). Measured offline (midisynth_render against Munt, dry, keys 33–39):
+- **The octave partial played an octave too high.** Elec Bass1 is two synth saws: p1 at coarse 0, p2 at coarse +12, both at pitch keyfollow 16. Rendered alone in Munt, p2 sounds at the key's own pitch: harmonics at f0, 2f0 and 3f0 at 0, −1 and −5 dB. Munt's `TVP.cpp` (`calcBasePitch`) gives the reason: a saw starts one octave below its nominal pitch ("Sawtooth waves are effectively double the frequency of square waves"). `msbank.part_f0` took key + coarse, so generator 2's loop was cut at half its true period and played an octave up. The DOC note's 2nd harmonic was 6 dB above its fundamental (Munt: −2 dB). Its odd harmonics were missing (−65 dB). Its spectral centroid was 1070–1310 Hz against Munt's 330–480.
+  - **Fix (`saw_period`):** a synth saw partial counts an octave lower in `part_f0`. A loop of two nominal cycles is seamless whichever octave the partial sounds at.
+  - Other MI1 sounds with off-unison saw partials: Elec Org 2 (p2, p3 +12), Chorale (p1 +12), Fretless 2 (p2 +12) and Sax 1 (p2 +19).
+- **Low loops stepped too slowly.** A loop is 256 bytes. At 55 Hz the DOC steps through it at 14 kHz, or 7 kHz for a two-cycle loop, below its output rate (26 kHz). Without interpolation, each byte is then held for one output sample or two, unevenly. Energy above 4 kHz: −34 dB of the note, against Munt's −61.
+  - **Fix (`wide_loops`, `msbank.widened`):** a 256-byte loop is resampled (band-limited, periodic) to the power of two that steps at about the DOC rate at the song's lowest key for that sound, at most 2 KB. Results above 4 kHz: 1 KB −45 dB, 2 KB −46. The remainder is the 8-bit floor (the loops peak at 84–87 of 127).
+  - The loop's size code and tuning now follow its length (`instrument`); for 256 bytes they are as before.
+  - MI1: bass loops of 512 B–2 KB in every song. Elec Org 2, Marimba, Panpipes, Str Sect 3, Pipe Org 2 and Trombone loops grow to 512 B–1 KB. DOC RAM peaks at 135 of 238 pages (MI160).
+- **Scores** (docsim2 distance against Munt, mean over the song's quartile keys, lower is closer; centroid in Hz, Munt's in brackets):
+
+  | Song | Sound | `Pairs.Hybrid` | `Hybrid.Loops` |
+  |---|---|---|---|
+  | MI165 | Elec Bass1 (402) | −8.9 dB, 1271 Hz | −14.9 dB, 704 Hz |
+  | MI150 | Acou Bass2 (212) | −8.0 dB, 603 Hz | −9.3 dB, 375 Hz |
+  | MI162 | Fretless 2 (294) | −9.2 dB, 725 Hz | −9.7 dB, 671 Hz |
+  | MI160 | Elec Org 2 (876) | −12.3 dB, 1314 Hz | −13.5 dB, 1254 Hz |
+  | MI153 | Pipe Org 2 (1842) | −14.0 dB, 2283 Hz | −14.1 dB, 2050 Hz |
+  | MI159 | Chorale | −11.0 dB | −11.0 dB |
+  | MI163 | Sax 1 | −20.5 dB | −20.5 dB |
+
+  Fretless 2 is still more than twice Munt's centroid: not yet explained.
+- **Status:** not heard yet. **Cost on the IIgs:** none; only the wave data and tuning change. DOC RAM: up to 3 KB more per sound.
+
+
 `src/migs/msstereo.py`, at the user's request ("reproduce some of the stereo imaging from the MT-32").
 - **The MT-32's law:** each partial goes `panpot/14` to the left and the rest to the right (Munt `Partial.cpp`). Panpot = CC10 / 9 (`Part::setPan`), in even steps only, and high values are left (MT-32 sense). Parts that send no CC10 keep the power-on pan (`mt32.default_pan`). Rhythm keys take the rhythm setup's panpot per key from the control ROM; MI1 sends no SysEx.
 - **MI1 never moves a channel's pan within a song**, so a fixed pan per instrument loses nothing.
