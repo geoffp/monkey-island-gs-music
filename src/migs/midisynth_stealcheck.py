@@ -462,8 +462,18 @@ class SongResult:
     unseen: int = 0     # unmatched notes too short to be seen between two samples
 
 
+GAP_DT = 5      # frames this many sample spacings apart: the sampler stalled (host side), nothing seen between
+
+
+def frame_gaps(times: list[float], dt: float) -> list[tuple[float, float]]:
+    """(last frame before, first frame after) of each stretch the sampler didn't see: frames
+    over GAP_DT x dt apart. MI160's pairs-hybrid log (2026-11-22) had 1.36 s without frames,
+    and its 14 notes there counted as dropped although the emulator played on."""
+    return [(a, b) for a, b in zip(times, times[1:]) if b - a > GAP_DT * dt]
+
+
 def find_steals(notes: list[Note], eps: list[Episode], clock: Clock, dt: float,
-                end: float) -> tuple[list[Steal], int]:
+                end: float, gaps: list[tuple[float, float]] = ()) -> tuple[list[Steal], int]:
     """Notes that never got a voice (`dropped`), and notes whose voice was cut early: taken
     for another note before their note-off (`held`), halted before it and before the envelope
     model frees them, the voice left idle (`cut`: not a steal, MIDI Synth ended the note
@@ -473,7 +483,9 @@ def find_steals(notes: list[Note], eps: list[Episode], clock: Clock, dt: float,
     sounding on a voice that starts its envelope again at the note's time (generator 1's
     volume jumps up) is `restruck`: MIDI Synth played it on that voice, which the matching
     can't tell from the old note (same frequency and wave). Notes starting after `end` (emulated
-    seconds, the log's end) aren't judged. Returns (steals, unseen)."""
+    seconds, the log's end) aren't judged, nor (counted unseen) a note that starts in one of
+    `gaps` (frame_gaps) or whose voice was last seen just before one. Returns (steals, unseen)."""
+    in_gap = lambda t: any(a - dt <= t <= b for a, b in gaps)
     owner = {id(n.ep): n for n in notes if n.ep is not None}
     live = [e for e in eps if not e.blip]
 
@@ -490,6 +502,9 @@ def find_steals(notes: list[Note], eps: list[Episode], clock: Clock, dt: float,
     for n in notes:
         t_on = clock.emu(n.on)
         if t_on > end - 0.2:
+            continue
+        if in_gap(t_on) or (n.ep is not None and in_gap(n.ep.end + dt)):
+            unseen += 1
             continue
         if n.ep is None:
             if _restruck(n, t_on, live, owner, dt):
@@ -535,7 +550,7 @@ def analyse_rows(rows: list[dict], seq: Sequence, bank: Bank) -> SongResult:
     notes = seq_notes(seq, bank)
     clock = align(notes, eps)
     dt = statistics.median(b - a for a, b in zip(times, times[1:])) if len(times) > 1 else 0.02
-    steals, unseen = find_steals(notes, eps, clock, dt, times[-1] if times else 0.0)
+    steals, unseen = find_steals(notes, eps, clock, dt, times[-1] if times else 0.0, frame_gaps(times, dt))
     most = 0
     for r in samples:
         most = max(most, sum(1 for v in range(VOICES)

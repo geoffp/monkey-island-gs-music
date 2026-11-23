@@ -21,7 +21,12 @@ envelopes (as midisynth_voices does) and frees voices itself, with the NTP build
    still counts; at an eighth voice its note-off moves `FREE_LAG_S` earlier,
    cutting only the last of a tail that is nearly over, or, if it can't, it counts as free.
    It never causes a drop or a held note's end by itself.
-3. **Nothing releasing: the new note is dropped,** unless it belongs to a small part (its
+2b. **A faded held note gives way** (2026-11-22, MI160's opening: Marimba's tune lost its
+   first notes to its own earlier notes, held 4.7 s but faded 12-20 dB after a second): a
+   held note at least `FADED_DB` below its own peak (envelope level x velocity) ends, the most
+   faded first. Drums excepted. Sustained sounds don't fade, so this only frees tails of
+   decaying sounds the MIDI holds long (pedal-style).
+3. **Nothing releasing or faded: the new note is dropped,** unless it belongs to a small part (its
    slot has at most `PROTECT` notes sounding, itself included) or is a drum. Then a held note
    of another part ends early instead, never a line's or a drum's: one from a part of more
    than `PROTECT` notes first, a part's only note (often the tune) last; within that an inner
@@ -29,13 +34,21 @@ envelopes (as midisynth_voices does) and frees voices itself, with the NTP build
    tracks and rarely gets here; MIDI Synth's 7 voices often fill with parts of one or two
    notes (MI160: a 2-note organ chord, Marimba, Panpipes, Xylophone and two drum hits), and
    without this the bass is dropped there.
+   3b. **A bigger chord gives way:** a note of any part may also end a held note of a part
+   holding at least as many notes as its own would (MI160: the 4-note organ pad gives inner notes to
+   Marimba's second and third), by the same order.
+   3a. Before dropping, **a decaying part's new note ends its own quietest held note** if
+   that one is at least `SAME_PART_DB` below the new note's peak (a percussive arpeggio
+   keeps its newest notes, as a stealing synth would). A sustained chord's notes are level,
+   so the new one is still dropped there.
 
 Drum hits: with `drum_seconds` each hit lasts as long as its own sample, for a kit that stops
 at note-off (msbank.sharp_kits); a kit's envelope otherwise holds every hit as long as its
 longest sample, and a fading hit can't be shortened. A hit ends the same drum's previous one.
 
-Before all that, a line's new note ends the line's previous note if it is still held: a bass
-line plays one note at a time, and MI1's overlap by a few ticks.
+Before all that, a line's new note ends the line's previous note if it is still held by no more
+than `LEGATO_S` past the new note-on: a bass line plays one note at a time, and MI1's overlap by
+a few ticks. (Since 2026-11-22: a line's note held on under the next is not a legato overlap.)
 
 Roles in the report: `line` (a slot whose notes nearly all start alone: bass lines, solos),
 `drum` (kit slots), and in a chord part `top`, `bottom` or `inner`.
@@ -55,6 +68,8 @@ LINE_SHARE = 0.85           # (report) a slot is a line when this share of its n
 LEGATO_S = 0.06             # ...not counting a note that ends within this of the next one's start
 MARGIN_S = 0.01             # free a voice this long before the note-on (MIDI Synth ticks 5 ms)
 FREE_LAG_S = 0.02           # a voice this recently free may still be busy to MIDI Synth (rule 2a)
+FADED_DB = 12.0             # rule 2b: a held note this far below its own peak gives way
+SAME_PART_DB = 3.0          # rule 3a: a part's held note this far below its new note's peak gives way to it
 
 
 def envelope_level(e: bytes, held: float, at: float) -> float:
@@ -108,6 +123,7 @@ class ThinReport:
     dropped: dict[str, int] = field(default_factory=dict)       # role -> notes dropped
     released: dict[str, int] = field(default_factory=dict)      # role -> releases cut short
     held_cut: dict[str, int] = field(default_factory=dict)      # role -> held notes ended early
+    faded: dict[str, int] = field(default_factory=dict)         # role -> faded held notes ended (rule 2b, 3a)
     cut_seconds: float = 0.0                                    # held time removed (both kinds)
 
     def line(self) -> str:
@@ -115,6 +131,7 @@ class ThinReport:
         n = lambda d: sum(d.values())
         return (f"{self.notes} notes; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
                 f"releases cut {n(self.released)} ({fmt(self.released)}); "
+                f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); "
                 f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
 
 
@@ -216,6 +233,9 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
         held, at = (cur_off(n) - n.on) * tick_s, t - n.on * tick_s
         return max(envelope_level(e, held, at) for e in envs(n)) * n.vel / FULL_SCALE
 
+    def peak(n: _Note) -> float:
+        return max(e[0] for e in envs(n)) * n.vel / FULL_SCALE
+
     def latest_off(n: _Note, by: float) -> int | None:
         """The latest note-off tick (from its start to its current note-off) that frees n's
         voice by `by` seconds, or None if even ending it at once is too late."""
@@ -265,7 +285,10 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                 active.remove(a)
                 continue
             # a line plays one note at a time: its previous note, still held (legato), ends here
+            # (only a legato overlap: a note held on under the next, e.g. MI160's Marimba arpeggio
+            # held 4.6 s, is no legato and goes by the rules below)
             prev = [(a, x) for a in active if n.role == "line" and a.slot == n.slot
+                    and (cur_off(a) - n.on) * tick_s <= LEGATO_S
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None and x > a.on]
             if prev:
                 a, x = max(prev, key=lambda ax: ax[1])
@@ -281,11 +304,31 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                 end_early(a, x, rep.released)
                 active.remove(a)
                 continue
-            # rule 3: nothing releasing
+            # rule 2b: a held note faded far below its peak gives way
+            fade = [(a, x, level(a, t) / pk) for a in active if a.slot not in kits and cur_off(a) > n.on
+                    for pk in [peak(a)] if pk > 0 and level(a, t) <= pk * 10 ** (-FADED_DB / 20)
+                    for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+            if fade:
+                a, x, _ = min(fade, key=lambda f: (f[2], -f[0].on))
+                end_early(a, x, rep.faded)
+                active.remove(a)
+                continue
+            # rule 3: nothing releasing. A small part's note (or a drum) ends any other part's held
+            # note; another's ends one of a part holding more notes than its own would (3b)
             small = n.slot in kits or part(n) + 1 <= PROTECT
-            held = [(a, x) for a in active if small and a.slot not in kits and a.role != "line"
+            held = [(a, x) for a in active if a.slot not in kits and a.role != "line" and a.slot != n.slot
+                    and (small or part(a) >= part(n) + 1)
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None]
             if not held:
+                # rule 3a: the new note's own part has a held note well below the new one's peak
+                own = [(a, x) for a in active if a.slot == n.slot and n.slot not in kits and cur_off(a) > n.on
+                       and level(a, t) <= peak(n) * 10 ** (-SAME_PART_DB / 20)
+                       for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+                if own:
+                    a, x = min(own, key=lambda ax: (level(ax[0], t), ax[0].on))
+                    end_early(a, x, rep.faded)
+                    active.remove(a)
+                    continue
                 drop(n)
                 break
             rank = {"inner": 0, "bottom": 1, "top": 2}

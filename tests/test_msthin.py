@@ -204,3 +204,29 @@ def test_a_zero_length_note_in_a_chord_part_is_kept_in_order():
     items = [on(0, 60), on(0, 64), off(200, 60), off(200, 64), on(300, 62), off(300, 62)]
     s, _ = thin(seq(items), bank())
     assert [(i.time, i.status & 0xF0, i.data[0]) for i in s.items if i.data[0] == 62] == [(300, 0x90, 62), (300, 0x80, 62)]
+
+
+FADING = Instrument.build("F", (envelope(decay1=(10, 16), decay2=(10, 31), sustain=10, release1=(0, 31)), WL))  # to -22 dB in ~0.4 s
+
+
+def test_a_faded_held_note_gives_way_before_a_chord_note_is_cut_or_a_new_one_dropped():
+    # three sustained 2-note parts (slots 2-4) and a decaying note held long (slot 1, a pedal-style
+    # note-off); at 2.5 s a 2-note part's third note needs an eighth voice
+    items = [x for sl in (2, 3, 4) for k in (60, 64) for x in (on(0, k + sl, slot=sl), off(1920, k + sl, slot=sl))]
+    items += [on(0, 50, slot=1), off(1920, 50, slot=1), on(480, 70, slot=2), off(960, 70, slot=2)]
+    s, rep = thin(seq(items), bank(QUICK, FADING))
+    assert 70 in keys_kept(s, 2) and not rep.dropped and not rep.held_cut
+    assert sum(rep.faded.values()) == 1
+    assert [i.time for i in s.items if i.status == 0x81][0] <= 480          # the faded note ended
+    assert report(s, bank(QUICK, FADING)).peak <= 7
+
+
+def test_a_bigger_chord_gives_an_inner_note_to_a_smaller_part():
+    # a 4-note pad (slot 2), a lone note (slot 3), a 2-note part (slot 4); its third note at 2.5 s
+    items = [x for k in (52, 59, 64, 66) for x in (on(0, k, slot=2), off(1920, k, slot=2))]
+    items += [on(0, 40, slot=3), off(1920, 40, slot=3)]
+    items += [x for t, k in ((10, 88), (20, 83), (480, 79)) for x in (on(t, k, slot=4), off(1920, k, slot=4))]
+    s, rep = thin(seq(items), bank())
+    assert keys_kept(s, 4) == [79, 83, 88] and not rep.dropped
+    assert rep.held_cut == {"inner": 1} and len(keys_kept(s, 2)) == 4      # the pad's inner note ends early
+    assert report(s, bank()).peak <= 7

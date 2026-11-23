@@ -100,3 +100,10 @@ def test_a_restrike_played_on_its_own_voice_is_not_dropped():
     res = analyse_rows(rows, s, BANK)
     assert [(st.kind, st.note.key) for st in res.steals] == [("restruck", 60)]
     assert not any(t.busy_s > 0.3 for v in tails(res).values() for t in v)   # the voice's restrike isn't a tail
+
+
+def test_frame_gaps_are_where_the_sampler_stalled():
+    from migs.midisynth_stealcheck import frame_gaps
+    times = [0.0, 0.017, 0.034, 1.4, 1.417, 1.5]
+    assert frame_gaps(times, 0.017) == [(0.034, 1.4)]          # 83 ms (under 5 frames) is no gap
+    assert frame_gaps([0.0, 0.017, 0.034], 0.017) == []
