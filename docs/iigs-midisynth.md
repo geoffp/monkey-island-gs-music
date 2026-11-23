@@ -425,7 +425,7 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 - **Status:** a trial, `Best.Thin` beside `Best`. The second version hasn't been heard yet. On the emulated DOC it doesn't steal pitched notes in MI160, MI162 or MI163 ("Measured: steals and release tails on the DOC"); since the key fixes of 2026-11-21 its kits sound longer and it loses a few short pieces of held notes (same section); rule 3a removed most of those the same day.
 - **Cost on the IIgs:** fewer notes for MIDI Synth to play, so no extra CPU.
 
-## Saw partials and low loops (trial profile `hybrid-loops`, folder `Hybrid.Loops`, 2026-11-22)
+## Saw partials and low loops (trial `hybrid-loops` 2026-11-22; the default in every per-song profile since 2026-11-23)
 Heard (the user): "the bass in voodoo lady sounds gross and bad" (MI165, Elec Bass1, `Pairs.Hybrid`). Measured offline (midisynth_render against Munt, dry, keys 33–39):
 - **The octave partial played an octave too high.** Elec Bass1 is two synth saws: p1 at coarse 0, p2 at coarse +12, both at pitch keyfollow 16. Rendered alone in Munt, p2 sounds at the key's own pitch: harmonics at f0, 2f0 and 3f0 at 0, −1 and −5 dB. Munt's `TVP.cpp` (`calcBasePitch`) gives the reason: a saw starts one octave below its nominal pitch ("Sawtooth waves are effectively double the frequency of square waves"). `msbank.part_f0` took key + coarse, so generator 2's loop was cut at half its true period and played an octave up. The DOC note's 2nd harmonic was 6 dB above its fundamental (Munt: −2 dB). Its odd harmonics were missing (−65 dB). Its spectral centroid was 1070–1310 Hz against Munt's 330–480.
   - **Fix (`saw_period`):** a synth saw partial counts an octave lower in `part_f0`. A loop of two nominal cycles is seamless whichever octave the partial sounds at.
@@ -436,7 +436,7 @@ Heard (the user): "the bass in voodoo lady sounds gross and bad" (MI165, Elec Ba
   - MI1: bass loops of 512 B–2 KB in every song. Elec Org 2, Marimba, Panpipes, Str Sect 3, Pipe Org 2 and Trombone loops grow to 512 B–1 KB. DOC RAM peaks at 135 of 238 pages (MI160).
 - **Scores** (docsim2 distance against Munt, mean over the song's quartile keys, lower is closer; centroid in Hz, Munt's in brackets):
 
-  | Song | Sound | `Pairs.Hybrid` | `Hybrid.Loops` |
+  | Song | Sound | before | with both fixes (trial `Hybrid.Loops`) |
   |---|---|---|---|
   | MI165 | Elec Bass1 (402) | −8.9 dB, 1271 Hz | −14.9 dB, 704 Hz |
   | MI150 | Acou Bass2 (212) | −8.0 dB, 603 Hz | −9.3 dB, 375 Hz |
@@ -447,7 +447,7 @@ Heard (the user): "the bass in voodoo lady sounds gross and bad" (MI165, Elec Ba
   | MI163 | Sax 1 | −20.5 dB | −20.5 dB |
 
   Fretless 2 is still more than twice Munt's centroid: not yet explained.
-- **Status:** not heard yet. **Cost on the IIgs:** none; only the wave data and tuning change. DOC RAM: up to 3 KB more per sound.
+- **Status:** heard 2026-11-23 against `Pairs.Hybrid` (the user): "hybrid.loops is waaaaay better". Promoted: `msbank` cuts every saw part's loop at half its nominal pitch and widens low loops in every per-song profile; the flags `saw_period`/`wide_loops` and the profile `hybrid-loops` are gone. `hybrid_parts` still compares parts at their nominal pitch, as in the trial. **Cost on the IIgs:** none; only the wave data and tuning change. DOC RAM: up to 3 KB more per sound.
 
 
 `src/migs/msstereo.py`, at the user's request ("reproduce some of the stereo imaging from the MT-32").
