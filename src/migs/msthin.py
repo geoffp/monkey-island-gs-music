@@ -42,6 +42,16 @@ envelopes (as midisynth_voices does) and frees voices itself, with the NTP build
    keeps its newest notes, as a stealing synth would). A sustained chord's notes are level,
    so the new one is still dropped there.
 
+**Leads** (`keep_leads`, trial `thin_leads`; 2026-11-22, heard in MI160: "melody notes and bass notes were interrupted far too
+often. those two should essentially never be interrupted"): bass and melody parts (`leads()`:
+lines, and parts whose notes mostly start with none of their own audible) are never taken for
+another part's note, except a release faded `FADED_DB` below its peak (a drum hit may
+shorten any lead's release: MI165, all of whose pitched parts are leads, lost 47 hits otherwise). A lead's note takes, in order: a release
+of another part, its own part's faded note, another part's held note (faded ones first, then by
+rule 3's order), another part's note struck less than `ONSET_S` before it (dropped: the same
+beat, a chord or drum hit a few ms ahead), a lead's release, a drum hit; only then is it dropped. Other parts' notes
+go by rules 2-3 among themselves.
+
 Drum hits: with `drum_seconds` each hit lasts as long as its own sample, for a kit that stops
 at note-off (msbank.sharp_kits); a kit's envelope otherwise holds every hit as long as its
 longest sample, and a fading hit can't be shortened. A hit ends the same drum's previous one.
@@ -70,6 +80,11 @@ MARGIN_S = 0.01             # free a voice this long before the note-on (MIDI Sy
 FREE_LAG_S = 0.02           # a voice this recently free may still be busy to MIDI Synth (rule 2a)
 FADED_DB = 12.0             # rule 2b: a held note this far below its own peak gives way
 SAME_PART_DB = 3.0          # rule 3a: a part's held note this far below its new note's peak gives way to it
+LEAD_ALONE = 0.5            # a part is a lead (melody) when this share of its notes start with none of its
+LEAD_AUDIBLE_DB = 12.0      # own others sounding above this far below their peak
+LEAD_DUET = 0.9             # ...or a duet: this share start with at most one of their own audible
+LEAD_MIN_NOTES = 8          # a duet needs this many notes to be told from a 2-note chord
+ONSET_S = 0.03              # a lead's note drops another part's note struck this little before it (same beat)
 
 
 def envelope_level(e: bytes, held: float, at: float) -> float:
@@ -124,12 +139,14 @@ class ThinReport:
     released: dict[str, int] = field(default_factory=dict)      # role -> releases cut short
     held_cut: dict[str, int] = field(default_factory=dict)      # role -> held notes ended early
     faded: dict[str, int] = field(default_factory=dict)         # role -> faded held notes ended (rule 2b, 3a)
+    leads: tuple[int, ...] = ()                                 # slots kept whole: bass and melody parts
+    parts: dict[int, tuple[float, float]] = field(default_factory=dict)  # slot -> share of notes with 0, <= 1 own audible
     cut_seconds: float = 0.0                                    # held time removed (both kinds)
 
     def line(self) -> str:
         fmt = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda kv: -kv[1])) or "none"
         n = lambda d: sum(d.values())
-        return (f"{self.notes} notes; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
+        return (f"{self.notes} notes; leads (slots) {', '.join(map(str, self.leads)) or 'none'}; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
                 f"releases cut {n(self.released)} ({fmt(self.released)}); "
                 f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); "
                 f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
@@ -208,9 +225,10 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
 
 def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = frozenset(),
          voices: int = VOICES, drum_seconds: dict | None = None,
-         free_lag: float = FREE_LAG_S) -> tuple[Sequence, ThinReport]:
+         free_lag: float = FREE_LAG_S, keep_leads: bool = False) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
-    With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`)."""
+    With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). With
+    `keep_leads` (trial `thin_leads`), bass and melody parts keep their notes (**Leads**)."""
     tick_s = 30 / (96 * seq.tempo)
     end = seq.items[-1].time if seq.items else 0
     notes = _notes(seq)
@@ -260,6 +278,32 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
         a.dropped = True
         rep.dropped[a.role] = rep.dropped.get(a.role, 0) + 1
 
+    def leads() -> set[int]:
+        """Bass and melody: line slots, and slots whose notes mostly start with none of their
+        own still audible (above LEAD_AUDIBLE_DB below its peak), or nearly all with at most one
+        (a duet: MI162's Xylophone, MI168's horns, 100%; the next part, MI151's organ, 77%).
+        A chord pad or a pedalled arpeggio isn't one."""
+        by: dict[int, list[_Note]] = {}
+        for n in notes:
+            if not n.dropped and n.slot not in kits:
+                by.setdefault(n.slot, []).append(n)
+        out = set()
+        for slot, ns in by.items():
+            if ns[0].role == "line":
+                out.add(slot)
+                continue
+            gate = 10 ** (-LEAD_AUDIBLE_DB / 20)
+            others = [sum(1 for m in ns if m is not n and m.on <= n.on < cur_off(m)
+                          and level(m, n.on * tick_s) > peak(m) * gate) for n in ns]
+            alone = sum(1 for k in others if k == 0)
+            rep.parts[slot] = (alone / len(ns), sum(1 for k in others if k <= 1) / len(ns))
+            if alone >= LEAD_ALONE * len(ns) or (rep.parts[slot][1] >= LEAD_DUET and len(ns) >= LEAD_MIN_NOTES):
+                out.add(slot)
+        return out
+
+    lead_slots = leads() if keep_leads else set()
+    rep.leads = tuple(sorted(lead_slots))
+    lead = lambda a: a.slot in lead_slots
     free_t: dict[int, float] = {id(n): env_free(n, cur_off(n)) for n in notes if not n.dropped}
     active: list[_Note] = []
     first = {"line": 0, "drum": 1, "top": 2, "bottom": 3, "inner": 4}     # at one tick, the bass and tune first
@@ -296,16 +340,56 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                 active.remove(a)
                 continue
             # rule 2: a release gives way (note-off passed, release still sounding)
+            # (a lead's sounding release only for a lead's note, after the other parts' held notes)
             rel = [(a, x) for a in active if cur_off(a) <= n.on
                    for x in [latest_off(a, t - MARGIN_S)] if x is not None]
-            if rel:
-                a, x = min(rel, key=lambda ax: (level(ax[0], t) > SILENT, part(ax[0]) <= PROTECT,
-                                                level(ax[0], t), free_t[id(ax[0])], cur_off(ax[0])))
+            rel_key = lambda ax: (level(ax[0], t) > SILENT, part(ax[0]) <= PROTECT,
+                                  level(ax[0], t), free_t[id(ax[0])], cur_off(ax[0]))
+            ok = [(a, x) for a, x in rel if not lead(a) or level(a, t) <= max(SILENT, peak(a) * 10 ** (-FADED_DB / 20))]
+            if not ok and n.slot in kits:
+                ok = rel                    # a drum hit may shorten a lead's release, never a held lead note
+            if ok:
+                a, x = min(ok, key=rel_key)
                 end_early(a, x, rep.released)
                 active.remove(a)
                 continue
-            # rule 2b: a held note faded far below its peak gives way
-            fade = [(a, x, level(a, t) / pk) for a in active if a.slot not in kits and cur_off(a) > n.on
+            if lead(n):
+                # rule L: a lead's note (bass, melody) is never dropped for other parts' notes:
+                # its own faded note, then another part's held note gives way, then a lead's release
+                own = [(a, x) for a in active if a.slot == n.slot and cur_off(a) > n.on
+                       and level(a, t) <= peak(a) * 10 ** (-FADED_DB / 20)
+                       for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+                if own:
+                    a, x = min(own, key=lambda ax: (level(ax[0], t), ax[0].on))
+                    end_early(a, x, rep.faded)
+                    active.remove(a)
+                    continue
+                rank = {"inner": 0, "bottom": 1, "top": 2}
+                acc = [(a, x) for a in active if not lead(a) and a.slot not in kits
+                       for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+                if acc:
+                    a, x = min(acc, key=lambda ax: (level(ax[0], t) > peak(ax[0]) * 10 ** (-FADED_DB / 20),
+                                                    part(ax[0]) <= PROTECT, part(ax[0]) == 1,
+                                                    rank.get(ax[0].role, 0), level(ax[0], t), -ax[0].on))
+                    end_early(a, x, rep.held_cut)
+                    active.remove(a)
+                    continue
+                # a note of another part struck on the same beat just before (MI160: chord and
+                # drums 10-20 ms ahead of the bass) is dropped, as if the lead had come first
+                fresh = [a for a in active if not lead(a) and t - a.on * tick_s <= ONSET_S]
+                if fresh:
+                    a = min(fresh, key=lambda a: (a.slot in kits, part(a) <= PROTECT, part(a) == 1,
+                                                  rank.get(a.role, 0), a.vel))
+                    drop(a)
+                    active.remove(a)
+                    continue
+                if rel:
+                    a, x = min(rel, key=rel_key)
+                    end_early(a, x, rep.released)
+                    active.remove(a)
+                    continue
+            # rule 2b: a held note faded far below its peak gives way (not a lead's)
+            fade = [(a, x, level(a, t) / pk) for a in active if a.slot not in kits and not lead(a) and cur_off(a) > n.on
                     for pk in [peak(a)] if pk > 0 and level(a, t) <= pk * 10 ** (-FADED_DB / 20)
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None]
             if fade:
@@ -316,7 +400,7 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
             # rule 3: nothing releasing. A small part's note (or a drum) ends any other part's held
             # note; another's ends one of a part holding more notes than its own would (3b)
             small = n.slot in kits or part(n) + 1 <= PROTECT
-            held = [(a, x) for a in active if a.slot not in kits and a.role != "line" and a.slot != n.slot
+            held = [(a, x) for a in active if a.slot not in kits and not lead(a) and a.role != "line" and a.slot != n.slot
                     and (small or part(a) >= part(n) + 1)
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None]
             if not held:
@@ -327,6 +411,14 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                 if own:
                     a, x = min(own, key=lambda ax: (level(ax[0], t), ax[0].on))
                     end_early(a, x, rep.faded)
+                    active.remove(a)
+                    continue
+                # a lead's note, the rest all leads and drums: a drum hit ends (the one nearest its end)
+                hits = [(a, x) for a in active if lead(n) and a.slot in kits
+                        for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+                if hits:
+                    a, x = min(hits, key=lambda ax: free_t[id(ax[0])])
+                    end_early(a, x, rep.held_cut)
                     active.remove(a)
                     continue
                 drop(n)

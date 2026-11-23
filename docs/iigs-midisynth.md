@@ -398,6 +398,27 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
 
   Result: MI160's first 12 s drop nothing. The organ chord loses its inner note at 4.48 s, and the arpeggio's 4th note (8 notes for 7 voices) ends a 0.25 s-old Marimba note. Over all 16 songs, 973 → 932 notes dropped (MI160 440 → 427, MI152 61 → 50, MI159 15 → 8; MI151 12 → 14, MI165/167 +1). Held time cut rises 63 → 83 s in MI160 and 12 → 24 s in MI159, since pads give up inner notes rather than the tune losing notes.
 - **On the DOC** (`midisynth-stealcheck 160 pairs-hybrid`, 2026-11-22): 2 notes dropped (`pairs-rom-attack`, before this: 46), 3 held notes taken (6), 10 releases taken (28), 5 Marimba notes cut short with the voice left idle (23). The earlier report's 6 dropped notes at 18.0–19.1 s were the sampler stalling for 1.36 s on the host. The steal check now counts notes in a frame gap (frames over `GAP_DT` = 5 sample spacings apart, `frame_gaps`) as unseen. The cut-short Marimba notes are voices MIDI Synth ended itself before the model frees them, probably the quiet sustain (level 13 × velocity) rounding to 0. Not heard yet.
+- **Leads kept whole (trial `thin_leads`, profile `hybrid-leads`, folder `Hybrid.Leads`, 2026-11-22).** Heard in `Pairs.Hybrid` MI160 (the user): "melody notes and bass notes were interrupted far too often. those two should essentially never be interrupted", and "in some songs the lead is a duet, which should also be preserved".
+  - Causes in MI160:
+    - a lone organ-pad note counted as a "small part", so it could end a held Panpipes note: 23 times;
+    - the bass was dropped 30 times, mostly on beats where the chord and drums are struck 10–20 ms before it. They take the voices first, and a note only just started can't be ended in time.
+  - **Lead** = a line, or a part whose notes start with none of their own still audible (above −12 dB of peak, `LEAD_AUDIBLE_DB`) at least 50% of the time (`LEAD_ALONE`). A duet also counts: a part whose notes start with at most one of their own audible at least 90% of the time (`LEAD_DUET`), with at least 8 notes (`LEAD_MIN_NOTES`). MI1's duets: MI162's Xylophone and MI168's Fr Horn 1 (100%). The next highest non-lead part is MI151's organ at 77%. The build log lists each part's two shares and its leads.
+  - Other parts never take a lead's voice, except a release tail faded 12 dB below its peak. A drum hit may shorten any lead's release.
+  - A lead's note takes, in order:
+    1. another part's release;
+    2. its own part's faded note;
+    3. another part's held note;
+    4. a note of another part struck less than 30 ms before it (`ONSET_S`), which is then dropped;
+    5. a lead's release;
+    6. a drum hit.
+
+    Only after all of those is it dropped.
+  - **Estimated** (all 16 songs, against `Pairs.Hybrid`):
+    - dropped notes 932 → 1269, and dropped drum hits 139 → 400. MI162 (80 → 199) and MI165 (0 → 42) count every pitched part as a lead;
+    - MI160: bass, Xylophone, Panpipes and Fantasy lose nothing; the organ pad loses 336 of 642 notes, Marimba 204 of 550.
+  - **On the DOC** (`midisynth-stealcheck 160 hybrid-leads`): 0 notes dropped. MIDI Synth itself still takes 3 held Xylophone notes (0.36, 0.14 and 0.04 s lost) and 2 bass release tails (0.03–0.04 s).
+  - **Status:** not heard yet. To hear: MI160, MI162, MI165.
+  - **Cost on the IIgs:** none (offline; fewer notes).
 - **Drum hits last their own samples** (`msbank.sharp_kits` + `drum_seconds`). A kit has one envelope, which decays over its longest sample at the same rate as its release. So every hit held its voice that long, and a note-off couldn't shorten it. With thinning, kits stop at note-off (release rates 31), and each hit's note-off falls where its own zone's sample ends.
 - **Line** = a slot where at least 85% of notes start alone, ignoring overlaps under 60 ms. Without that allowance MI162's bass counted as alone at only 36% of its notes, not 96%.
 - **MI1, estimated (2026-11-21):** every song stays within 7 voices. Before thinning, 0–35% of each song's length was over the limit. Notes dropped: 0–5% in most songs. MI160 drops 308 of 2727, mostly inner (175) and bottom (88) chord notes, plus 19 bass notes. MI162 drops 210 of 1164, including 92 drum hits; its rhythm part alone reaches 7 notes at once.

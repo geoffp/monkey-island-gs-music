@@ -65,6 +65,18 @@ dry = true
 rom_loops = true
 folder = "Pairs.Hybrid"
 
+[profiles.hybrid-leads]   # trial (2026-11-22): pairs-hybrid, and the thinner keeps bass and melody parts whole
+per_song = "hybrid"       # (msthin keep_leads: lines, solo and duet parts) at the cost of chord notes and, where
+rom_attacks = true        # every pitched part is a lead (MI162, MI165), drum hits. User, of MI160: "melody notes and
+thin = true               # bass notes were interrupted far too often. those two should essentially never be interrupted"
+thin_leads = true
+stereo = true
+doc_volume = true
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Hybrid.Leads"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

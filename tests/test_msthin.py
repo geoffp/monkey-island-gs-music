@@ -210,10 +210,13 @@ FADING = Instrument.build("F", (envelope(decay1=(10, 16), decay2=(10, 31), susta
 
 
 def test_a_faded_held_note_gives_way_before_a_chord_note_is_cut_or_a_new_one_dropped():
-    # three sustained 2-note parts (slots 2-4) and a decaying note held long (slot 1, a pedal-style
-    # note-off); at 2.5 s a 2-note part's third note needs an eighth voice
-    items = [x for sl in (2, 3, 4) for k in (60, 64) for x in (on(0, k + sl, slot=sl), off(1920, k + sl, slot=sl))]
-    items += [on(0, 50, slot=1), off(1920, 50, slot=1), on(480, 70, slot=2), off(960, 70, slot=2)]
+    # two sustained 2-note parts (slots 2-3), a lone note (slot 4) and a decaying 2-note chord
+    # held long (slot 1, a pedal-style note-off: a chord part, not a lead); at 2.5 s a 2-note
+    # part's third note needs an eighth voice
+    items = [x for sl in (2, 3) for k in (60, 64) for x in (on(0, k + sl, slot=sl), off(1920, k + sl, slot=sl))]
+    items += [on(0, 64, slot=4), off(1920, 64, slot=4)]
+    items += [on(0, 50, slot=1), off(1920, 50, slot=1), on(0, 53, slot=1), off(1920, 53, slot=1)]
+    items += [on(480, 70, slot=2), off(960, 70, slot=2)]
     s, rep = thin(seq(items), bank(QUICK, FADING))
     assert 70 in keys_kept(s, 2) and not rep.dropped and not rep.held_cut
     assert sum(rep.faded.values()) == 1
@@ -230,3 +233,35 @@ def test_a_bigger_chord_gives_an_inner_note_to_a_smaller_part():
     assert keys_kept(s, 4) == [79, 83, 88] and not rep.dropped
     assert rep.held_cut == {"inner": 1} and len(keys_kept(s, 2)) == 4      # the pad's inner note ends early
     assert report(s, bank()).peak <= 7
+
+
+def test_a_melody_or_bass_note_is_never_ended_for_a_chord_note():
+    # a bass (slot 1) and a tune (slot 5) hold; a 6-note pad fills the rest; a new pad note comes
+    items = [on(0, 36, slot=1), off(1920, 36, slot=1), on(0, 84, slot=5), off(1920, 84, slot=5)]
+    items += [x for k in (60, 62, 64, 65, 67) for x in (on(0, k, slot=2), off(1920, k, slot=2))]
+    items += [on(480, 69, slot=2), off(1920, 69, slot=2)]
+    s, rep = thin(seq(items), bank(), keep_leads=True)
+    assert {1, 5} <= set(rep.leads) and 2 not in rep.leads
+    assert not any(i.status in (0x81, 0x85) and i.time < 1920 for i in s.items)
+    assert rep.dropped == {"top": 1} or rep.dropped == {"inner": 1}
+    assert report(s, bank()).peak <= 7
+
+
+def test_a_melody_note_takes_a_voice_from_a_lone_chord_part_note():
+    # 7 voices: a bass, a 2-note tune-less part, and lone notes of three chord parts; the tune enters
+    items = [on(0, 36, slot=1), off(1920, 36, slot=1)]
+    items += [x for sl in (2, 3, 4) for k in (60, 64) for x in (on(0, k + sl, slot=sl), off(1920, k + sl, slot=sl))]
+    items += [on(480, 84, slot=5), off(960, 84, slot=5), on(1000, 86, slot=5), off(1500, 86, slot=5)]
+    s, rep = thin(seq(items), bank(), keep_leads=True)
+    assert keys_kept(s, 5) == [84, 86] and keys_kept(s, 1) == [36] and not rep.dropped
+    assert not any(i.status == 0x81 and i.time < 1920 for i in s.items)     # the bass isn't cut
+    assert report(s, bank()).peak <= 7
+
+
+def test_a_duet_in_one_part_is_a_lead():
+    # slot 3 plays two voices in thirds, note by note; slot 2 a 5-note pad
+    items = [x for i in range(4) for k in (72, 76) for x in (on(i * 480, k + i, slot=3), off(i * 480 + 470, k + i, slot=3))]
+    items += [x for k in (48, 52, 55, 60, 64) for x in (on(0, k, slot=2), off(1920, k, slot=2))]
+    s, rep = thin(seq(items), bank(), keep_leads=True)
+    assert 3 in rep.leads and 2 not in rep.leads
+    assert len(keys_kept(s, 3)) == 8
