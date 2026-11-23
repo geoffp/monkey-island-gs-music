@@ -150,17 +150,25 @@ def sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, ho
         tb = ctrl.timbre_bytes(m["program"])
         rn = lambda timbre, key, hold: render_note(program=0, timbre=timbre, key=key, hold=hold)
         out = []
-        for p in parts:
-            s = msrompcm.rom_attack(m, tb, p.mask, p.s, ctrl, rn, hold, rom_pcm, log)
-            if s is None:
+        for i, p in enumerate(parts):
+            tries = []
+            for instant in (True, False):
+                s = msrompcm.rom_attack(m, tb, p.mask, p.s, ctrl, rn, hold, rom_pcm, log, instant=instant)
+                if s is None:
+                    break
+                new = Part(p.mask, s, msrompcm.OSC_BOTH)
+                # the same level as the sampled part: held RMS of each, rendered alone on the DOC
+                k, n = m["key"], slice(int(0.3 * SR), int(SCORE_HOLD * SR))
+                was, now = (float(np.sqrt(np.mean(doc_note(m, [x], k)[n] ** 2))) for x in (p, new))
+                new.s = replace(s, loudness=p.s.loudness * (was / now if now else 1.0))
+                with_new = parts[:i] + [new] + parts[i + 1:]
+                tries.append((score_db(m, with_new, render_note, msrompcm.ATTACK_SCORE_S), instant, new, was / now if now else 1.0))
+            if not tries:
                 out.append(p)
                 continue
-            new = Part(p.mask, s, msrompcm.OSC_BOTH)
-            # the same level as the sampled part: held RMS of each, rendered alone on the DOC
-            k, n = m["key"], slice(int(0.3 * SR), int(SCORE_HOLD * SR))
-            was, now = (float(np.sqrt(np.mean(doc_note(m, [x], k)[n] ** 2))) for x in (p, new))
-            new.s = replace(s, loudness=p.s.loudness * (was / now if now else 1.0))
-            log(f"    {s.spec['name']:<15} rom attack level: x{was / now if now else 1.0:.2f} loudness")
+            sc, instant, new, gain = min(tries, key=lambda t: t[0])
+            log(f"    {new.s.spec['name']:<15} rom attack: envelope attack {'instant' if instant else 'as the ROM'} "
+                f"({', '.join(f'{x:.2f}' for x, *_ in tries)} dB over {msrompcm.ATTACK_SCORE_S} s), level x{gain:.2f} loudness")
             out.append(new)
         parts = out
     return parts
@@ -210,17 +218,17 @@ def beats(t: mt32rom.Timbre, parts: list[Part], key: int) -> bool:
     return 0.5 < d <= BEAT_CENTS
 
 
-def score_db(m: dict, parts: list[Part], render_note) -> float:
+def score_db(m: dict, parts: list[Part], render_note, seconds: float = SCORE_SECONDS) -> float:
     """docsim2 distance (dB, lower is closer) of the instrument against Munt, mean over the
     sampled key and the song's quartile keys: each note rendered offline from a DOC RAM image
     holding only this instrument (midisynth_render), its level matched to Munt's."""
     from . import docsim2
-    n, held = int(SCORE_SECONDS * docsim2.DOC_RATE), slice(0, int(SCORE_HOLD * docsim2.DOC_RATE))
+    n, held = int(seconds * docsim2.DOC_RATE), slice(0, int(min(seconds, SCORE_HOLD) * docsim2.DOC_RATE))
     out = []
     for k in sorted({m["key"], *m.get("score_keys", [])}):
         ref = docsim2.to_doc_rate(render_note(program=m["program"], key=k, hold=SCORE_HOLD), SR)
         ref = np.pad(ref, (0, max(0, n - len(ref))))[:n]
-        got = doc_note(m, parts, k)
+        got = doc_note(m, parts, k)[:n]
         gain = np.sqrt(np.mean(ref[held] ** 2) / max(float(np.mean(got[held] ** 2)), 1e-12))
         d = docsim2.distance(docsim2.loudness_pattern(ref), docsim2.loudness_pattern(got * gain),
                              mod_weight=1.0, live_weight=0.2)

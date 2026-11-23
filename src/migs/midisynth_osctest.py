@@ -9,7 +9,7 @@ OSCTEST.SEQ plays one instrument per OscConfig, a note held HELD_S, STEP_S apart
 Generator 2 is silent. `midisynth-osctest run` plays it in GSSquared, samples every oscillator
 every ~10 ms and prints, per step, when the oscillators reading A's and B's waves ran (from the
 note-on, the first time either is seen), and their DOC mode bits (control register bits 1-2:
-0 free-run, 1 one-shot, 2 sync/AM, 3 swap). Results: docs/iigs-midisynth.md "Measured: OscConfig".
+0 free-run, 1 one-shot, 2 sync/AM, 3 swap), frequency, size and resolution registers. Results: docs/iigs-midisynth.md "Measured: OscConfig".
 """
 
 from __future__ import annotations
@@ -72,7 +72,8 @@ def sample(config: Path, mcp: Path, gs2: Path, seconds: float, log: Path) -> Non
             for o in oscs:
                 if _wave(o.ptr):
                     f.write(json.dumps({"t": round(now, 3), "osc": o.osc, "running": o.running, "mode": (o.control >> 1) & 3,
-                                        "vol": o.vol, "ptr": o.ptr, "acc": o.acc}) + "\n")
+                                        "vol": o.vol, "ptr": o.ptr, "acc": o.acc, "freq": o.freq, "size": o.size,
+                                        "res": o.res}) + "\n")
             time.sleep(0.01)
 
 
@@ -100,8 +101,9 @@ def analyse(log: Path) -> list[str]:
             if rs:
                 modes = sorted({r["mode"] for r in rs})
                 vols = sorted({r["vol"] for r in rs})
+                regs = sorted({(r.get("freq"), r.get("size"), r.get("res")) for r in rs})
                 parts.append(f"{w} osc {sorted({r['osc'] for r in rs})} runs {rs[0]['t'] - t0:+.2f}..{rs[-1]['t'] - t0:+.2f} s "
-                             f"mode {modes} vol {vols[0]}-{vols[-1]}")
+                             f"mode {modes} vol {vols[0]}-{vols[-1]} freq/size/res {regs}")
             else:
                 halted = sorted({r["osc"] for r in seen if _wave(r["ptr"]) == w})
                 parts.append(f"{w} never runs" + (f" (osc {halted} set to it, halted)" if halted else ""))

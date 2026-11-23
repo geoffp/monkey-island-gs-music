@@ -127,6 +127,7 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
 # ---------------------------------------------------------------------------
 # ROM attacks (`rom_attacks`, trial profile `pairs-rom-attack`; plans/midisynth-rom-pcm.md stage 2a)
 
+ATTACK_SCORE_S = 0.3        # the two envelope attacks are compared over a note's first this (docsim2)
 OSC_BOTH = 1                # wavelist OscConfig 1: A once while B loops, from the same note-on (measured)
 TRIM_DB = 40.0              # the attack's one-shot ends where the PCM partial stays this far below its peak
 MAX_BOOST = 8.0             # flattening by the envelope boosts the attack at most this (18 dB)
@@ -172,11 +173,12 @@ def trimmed_length(x: np.ndarray, db: float = TRIM_DB, win: int = 160) -> int:
 
 
 def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, render_note, hold: float,
-               rom_pcm: np.ndarray, log=print):
+               rom_pcm: np.ndarray, log=print, instant: bool = True):
     """`s` (an msbank part's Melodic) as OscConfig 1: osc A the PCM partial's one-shot, osc B the
     synth partial's one-cycle loop, under the synth partial's ROM envelope (the one-shot divided
     by it, boost capped); None when the part isn't a PCM one-shot + synth pair. `render_note`
-    (timbre=, key=, hold=) renders a timbre through Munt."""
+    (timbre=, key=, hold=) renders a timbre through Munt. `instant`: the envelope's attack
+    segment at rate 31 (msbank tries both and keeps the closer to Munt over ATTACK_SCORE_S)."""
     from scipy.signal import resample
 
     from . import midisynth_tuning as dt
@@ -189,7 +191,15 @@ def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, rende
         return None
     p, q = pair
     key = m["key"]
-    env = mt32tva.rom_envelope(tb, 1 << q.index, key, hold, rom_pcm)
+    env = bytearray(mt32tva.rom_envelope(tb, 1 << q.index, key, hold, rom_pcm))
+    if instant:
+        # the attack segment instant: the one-shot then needs no boost where the synth partial's
+        # attack would start from 0. (A boost by the modelled ramp over-shot on the DOC, whose rise
+        # measured about twice as fast as the model for rate 28: Marimba's click came out too loud,
+        # heard 2026-11-22 as "a high-pitched off-key secondary note behind every note".) The synth
+        # loop then starts at full level under the one-shot, up to ~30 ms early.
+        env[1] = 31
+    env = bytes(env)
     e = envelope_curve(env, hold, hold + 2.5, fs=SR) / 127
     # B keeps the part's sampled loop and its tuning (taken at least 0.3 s in, where the one-shot
     # has ended: below -40 dB by 90-205 ms in MI1), at the level that, under the synth partial's
@@ -224,6 +234,6 @@ def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, rende
     log(f"    {s.spec['name']:<15} rom attack: PCM {p.wave + 1} (partial {p.index + 1}) {n / SR * 1000:.0f} ms "
         f"to -{TRIM_DB:.0f} dB, {size} B at {rate:.0f} Hz{' (cut)' if dur < n / SR else ''}, flattened by partial "
         f"{q.index + 1}'s envelope ({100 * lost:.0f} % of its energy missing: {MAX_BOOST:g}x boost cap, "
-        f"{HEADROOM:g}x loop-peak limit)")
+        f"{HEADROOM:g}x loop-peak limit), envelope attack {'instant' if instant else f'rate {env[1]}'}")
     return replace(s, attack=Wave(s.attack.name, a_bytes), loop=Wave(s.loop.name, to_doc(b_data, peak)),
                    rate=rate, env=env)
