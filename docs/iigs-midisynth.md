@@ -501,7 +501,7 @@ Stage 1 of plans/midisynth-rom-pcm.md. `pairs-rom-loops` is `pairs-dry` plus `ro
 - **docsim2** (`msbank.score_db`, against dry Munt at the slot and quartile keys): MI153 Pipe Org 2 −5.95 → −6.48 dB. With a threshold that also took PCM 51 (before the search was limited), Fantasy came out 0.15 dB worse and Marimba unchanged.
 - **Output:** only MI153's `.BNK` and `.WAV` differ from `pairs-dry` (sequences identical); the loop stays 256 B, so DOC RAM is unchanged.
 - *On the IIgs:* none new (the same wavelist, oscillators and envelopes).
-- **Not yet heard.** Listen: MI153 (Pipe Org 2, 201 s held) in `Pairs.RomLoop` against `Pairs.Dry`.
+- **Heard 2026-11-22** (GSSquared, `MI.MS.PO`, MI153 in `Pairs.RomLoop` against `Pairs.Dry`), user: "the romloop version is much better." Not promoted yet.
 - **For NTP (unchecked):** a loop that holds an odd number of 592 Hz cycles would seam PCM 50's lower octave in NTP's Pipe Org samples too; the ROM's period (512 samples) could set NTP's loop lengths.
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
