@@ -127,3 +127,19 @@ def test_a_saw_part_loops_at_half_its_nominal_pitch():
     t = type("T", (), {"partials": [saw]})()
     assert abs(part_f0(t, 2, 57) - 440.0) < 0.01                    # nominal: key + 12
     assert abs(part_f0(t, 2, 57, saw_period=True) - 220.0) < 0.01   # LA32 saw: an octave lower
+
+
+def test_a_high_part_sampled_at_half_its_pitch_keeps_an_attack_midi_synth_can_tune():
+    # MI162's Ice Rain at key 90: a saw part's f0 an octave down asked a 17 kHz attack, below
+    # what MIDI Synth's lowest tuning (octave 0) plays there
+    import numpy as np
+    from migs import midisynth_tuning as dt
+    from migs.mt32bank import SR, sample_melodic
+    f = 440 * 2 ** ((90 - 69) / 12)
+
+    def render(program, key, hold):
+        t = np.arange(int((hold + 0.5) * SR)) / SR
+        return np.sin(2 * np.pi * f * t) * np.minimum(1, t / 0.01) * (t < hold)
+    s = sample_melodic({"program": 0, "key": 90, "name": "high"}, render, 1.0, f0=f / 2)
+    octave, _, _ = dt.encode(dt.tuning_for(s.rate, 90, s.attack.size_code))
+    assert octave >= 0

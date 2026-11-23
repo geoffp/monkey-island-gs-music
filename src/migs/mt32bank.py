@@ -126,6 +126,11 @@ def sample_melodic(m: dict, render_note: Renderer, hold: float, f0: float | None
     env = rms_envelope(x)
     nbytes = m.get("attack_bytes", 2048)
     rate = min(dt.DOC_RATE, max(nbytes / 0.12, 20 * f0))
+    # no lower than MIDI Synth's lowest tuning (octave 0) plays at this key: a high saw part,
+    # whose f0 is an octave below nominal (msbank.part_f0), asked 17 kHz of MI162's Ice Rain at key 90
+    # (with room for the attack's end moving up to a period on, to a rising zero)
+    lowest = dt.bytes_per_second(m["key"], -4.0, 3)
+    rate = max(rate, lowest * (1 + 1.05 * lowest / (nbytes * f0)) * 1.001)
     end = rising_zero(x, a + int(nbytes / rate * SR), int(SR / f0) + 2)
     loop_at = rising_zero(x, max(end, a + int(0.3 * SR)), int(SR / f0) + 2)
     period = refine_period(x, loop_at, f0)
