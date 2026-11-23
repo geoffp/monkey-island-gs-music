@@ -358,10 +358,12 @@ def _combine(values: list[float], rule: str) -> float:
 
 def stereo_bank(bank: Bank, songs: list[tuple[list, dict, dict[int, int]]], programs: dict[int, int],
                 drums: dict[int, list[int]], ctrl: mt32rom.ControlRom, rule: str = "mean",
-                beating: frozenset | set = frozenset()) -> dict[int, list[float]]:
+                beating: frozenset | set = frozenset(), together: bool = False) -> dict[int, list[float]]:
     """Place every instrument of `bank` as the MT-32 pans it (msstereo.py): a melodic slot at
     its channels' pan, a kit zone at its rhythm keys', over every song's notes
     (`songs`: notes, channel -> program, channel -> pan), combined by `rule` (_combine).
+    `together`: every pairs instrument on one side (msstereo pairs_together); centred ones
+    alternate left, right, ... in slot order.
     Returns slot -> left shares (one per zone for kits), for the log."""
     weights: dict[int, list[float]] = {}
     kit_hits: dict[int, dict[int, list[float]]] = {}
@@ -377,9 +379,14 @@ def stereo_bank(bank: Bank, songs: list[tuple[list, dict, dict[int, int]]], prog
             if slot is not None:
                 weights.setdefault(slot, []).append(msstereo.cc10_left(pans[n.channel]))
     out: dict[int, list[float]] = {}
-    for slot, ls in weights.items():
+    centred = 0
+    for slot, ls in sorted(weights.items()):
         out[slot] = [_combine(ls, rule)]
-        bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0], slot in beating)
+        side = msstereo.LEFT
+        if together and out[slot][0] == 0.5 and not msstereo.gen2_silent(bank.instruments[slot].raw):
+            side = (msstereo.LEFT, msstereo.RIGHT)[centred % 2]
+            centred += 1
+        bank.instruments[slot] = msstereo.place(bank.instruments[slot], out[slot][0], together or slot in beating, side)
     for slot, by_key in kit_hits.items():
         inst = bank.instruments[slot]
         shares = []
@@ -403,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
     ap.add_argument("--keep-beating", action="store_true",
                     help="with --stereo: a pairs instrument whose partials beat stays on one side (msstereo.place)")
+    ap.add_argument("--pairs-together", action="store_true",
+                    help="with --stereo: every pairs instrument keeps both generators on one side (msstereo.place)")
     ap.add_argument("--doc-volume", action="store_true",
                     help="remap wavelist volumes through the real DOC's measured volume curve (msvolume.py)")
     ap.add_argument("--stereo-render", action="store_true",
@@ -452,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.stereo:
             kept = {sl: bank.instruments[sl] for sl in sr_slots}    # placed by their own render
             placed = stereo_bank(bank, [(notes, chan_prog, pans)], programs, drums, ctrl,
-                                 beating=beating if args.keep_beating else set())
+                                 beating=beating if args.keep_beating else set(), together=args.pairs_together)
             for sl, inst in kept.items():
                 bank.instruments[sl] = inst
             print(("    beating pairs kept on one side: " if args.keep_beating else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))

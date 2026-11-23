@@ -85,6 +85,18 @@ dry = true
 rom_loops = true
 folder = "Pairs.RomAtk"
 
+[profiles.pairs-together]  # trial (2026-11-22): pairs-rom-attack, but no pairs sound is split across the two sides:
+per_song = "pairs"        # both generators on its nearer side, centred sounds alternating left and right by slot
+pairs_together = true     # (msstereo.place; user: split generators "sometimes ... sound deeply weird", MI162)
+rom_attacks = true
+thin = true
+stereo = true
+doc_volume = true
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Pairs.Together"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

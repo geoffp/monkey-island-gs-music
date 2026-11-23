@@ -20,6 +20,10 @@ Here:
   against each other by under 50 cents (organs: a few cents; `together`, msbank.beating_slots):
   on separate channels they don't sum, so the beating would be lost (heard, 2026-11-21: "not
   hearing the beating anymore on the organs"), and they stay on the nearer side (left from 0.5).
+  Trial `pairs_together` (2026-11-22, user: "sometimes having generators split across channels
+  sounds deeply weird", MI162's Marimba): every pairs instrument keeps both generators on one
+  side, the nearer one; one panned to the centre takes the side `centre_side` gives (msbank
+  alternates them by slot, so the mix stays balanced).
 - Kit zones take the pan of the rhythm keys they play, weighted by hits (the rhythm setup's
   panpot per key, from the control ROM).
 """
@@ -57,7 +61,7 @@ def gen2_silent(raw: bytes) -> bool:
     return all(raw[_wl(raw, 1, i)][_VOL_A] == 0 and raw[_wl(raw, 1, i)][_VOL_B] == 0 for i in _used(raw, 1))
 
 
-def place(inst: Instrument, left: float | list[float], together: bool = False) -> Instrument:
+def place(inst: Instrument, left: float | list[float], together: bool = False, centre_side: int = LEFT) -> Instrument:
     """`inst` with its sound placed `left` (share 0-1 on the left; per generator-1 zone, in
     wavelist order, for a kit). A `pairs` instrument is split across the two sides only when
     its generators don't beat; `together` (they do) keeps both on the nearer side."""
@@ -79,7 +83,8 @@ def place(inst: Instrument, left: float | list[float], together: bool = False) -
     else:
         l = sum(shares) / len(shares)
         if together:                    # detuned partials beat only when they sum: one side
-            sides = (LEFT, LEFT) if l >= 0.5 else (RIGHT, RIGHT)
+            side = centre_side if l == 0.5 else LEFT if l > 0.5 else RIGHT
+            sides = (side, side)
         else:
             sides = (LEFT, LEFT) if l > 2 / 3 else (RIGHT, RIGHT) if l < 1 / 3 else (LEFT, RIGHT)
         for gen in (0, 1):

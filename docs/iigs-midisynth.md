@@ -404,6 +404,14 @@ This matches the MT-32's structure (up to 4 partials per timbre, in two pairs, e
   - whether MIDI Synth writes the Stereo field to the oscillators' channel bits as the ERS says (to check with docscope);
   - generator 2 now plays in `single` instruments, so MIDI Synth updates two envelopes per voice. CPU cost unmeasured.
 
+## Pairs kept together (`pairs_together = true`, trial profile `pairs-together`, 2026-11-22)
+- **Why:** user, 2026-11-22, after hearing MI158's Marimba split by side: "sometimes having generators split across channels sounds deeply weird. I'm pretty sure that's what I was hearing in 162." A split `pairs` instrument puts generator 1 (partials 1-2) in one ear and generator 2 (partials 3-4) in the other. In Munt every partial of a centred sound is in both ears. So a part that Munt hides under the fundamental, like Marimba's PCM 51 at +27 st, plays alone in one ear.
+- **What:** `msstereo.place(together=True)` for every `pairs` instrument (msbank `--pairs-together`): both generators on the nearer side. An instrument exactly at the centre (left share 0.5) takes the side `msbank.stereo_bank` gives: left, right, left… in slot order. MI1's pans are all in the MT-32's even steps (0.43 or 0.57 near the centre), so none is exactly central and every sound takes its nearer side. Kits and `single` instruments are unchanged (their two generators are copies, which keeps them central).
+- **Also:** beating pairs (the organs) now stay together, because every pairs sound does. No per-song profile has had `keep_beating` set.
+- **Lost:** a near-centre sound now sits wholly on one side, so the stereo image is narrower than the MT-32's. Mono (a stock IIgs) is unchanged.
+- **Cost on the IIgs:** none. Only the wavelists' Stereo fields change, with the same oscillators and envelopes.
+- **Status:** a trial on top of `pairs-rom-attack` (ROM attacks, dry, ROM loops): folder `Pairs.Together` on `MI.MS.PO`. Not heard.
+
 ## ROM envelopes (`rom_envelope = true`, trial profile `pairs-rom-env`, 2026-11-21)
 - **What:** the user asked (2026-11-21) whether envelopes come from the ROM. Until then every melodic generator's EnvelopeRec was fitted to the RMS contour of its Munt render (`mt32bank.fit_envelope`). With `msbank --rom-envelope` they come from the MT-32's own TVA data for the generator's partials (`src/migs/mt32tva.py`):
   - Munt's envelope rules run on the ROM timbre at the slot's sampled key, velocity 100, held 2 s, times each PCM partial's own sample contour from the PCM ROM. The semantics and the check against Munt are in docs/mt32-rom.md, "TVA envelopes".

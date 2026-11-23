@@ -62,6 +62,17 @@ def test_a_beating_pairs_instrument_stays_on_one_side():
         assert (wl(out, 0)[2], wl(out, 1)[2]) == sides
 
 
+def test_a_centred_pairs_instrument_kept_together_takes_the_given_side():
+    g1 = (ENV, [wavelist(127, 3, (2, 3, 90, 4, 0, 0), (10, 0, 90, 4, 0, 0))])
+    g2 = (ENV, [wavelist(127, 3, (20, 3, 70, 4, 0, 0), (30, 0, 70, 4, 0, 0))])
+    inst = Instrument.build("P", g1, g2)
+    for side in (LEFT, RIGHT):
+        out = place(inst, 0.5, together=True, centre_side=side).raw
+        assert (wl(out, 0)[2], wl(out, 1)[2]) == (side, side)
+    out = place(inst, 0.9, together=True, centre_side=RIGHT).raw   # off centre: the nearer side
+    assert (wl(out, 0)[2], wl(out, 1)[2]) == (LEFT, LEFT)
+
+
 def test_kit_zones_each_take_their_own_pan():
     out = place(single(100, zones=3), [1.0, 0.5, 0.0]).raw
     assert [wl(out, 0, i)[2] for i in range(3)] == [LEFT, LEFT, RIGHT]
