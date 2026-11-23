@@ -521,6 +521,7 @@ Stage 2a of plans/midisynth-rom-pcm.md, on `pairs` (with `dry` and `rom_loops`).
 | Panpipes (4 songs) | 0.9 further (MI151) to 1.2 closer | within 0.2 dB |
 
 - **DOC RAM:** +8 to +32 pages a song (2–8 KB); the fullest, MI160, 130 → 146 of 238. Sequences change only by the thinner's release times (a few releases cut, under 0.5 s).
+- **On the emulated DOC** (`just midisynth-stealcheck "151 152 160" "pairs-rom-attack"`, GSSquared): all three play to the end, with steals as `pairs`. MI151: dropped 1 (Kit B), release 3 (0.1 s); `pairs` release 1, cut short 1. MI152: dropped 1, held 1, release 8 (Marimba 5, Panpipes 3; 0.3 s), cut short 7 (Acou Bass2, Kit B; 1.2 s); `pairs` 1, 1, 7 (0.3 s), 7 (1.1 s). MI160: held 1 (Xylophone), release 16 (0.7 s), Marimba cut short 5 (8.9 s, MIDI Synth ending them itself); `pairs-dry` had held 4, release 15 (0.7 s), cut short 5 (9.3 s). (`pairs`' own MI160 run broke off: gs2-mcp's `state_get` returned EOF mid-song, once.)
 - *On the IIgs:* the same two oscillators and one envelope per generator as OscConfig 3; config 1 asks the DOC for no swap. MIDI Synth's interrupt work for either is unmeasured.
 - **Not yet heard.** Listen: MI151, MI160, MI167 (Elec Org 2's click), MI152 (Marimba, Panpipes, and Elec Org 2 low), against `Pairs`: is the attack closer to the MT-32's, and is there a seam where the one-shot ends?
 
