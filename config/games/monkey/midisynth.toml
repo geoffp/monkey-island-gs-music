@@ -39,7 +39,8 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # real levels are what every MI1 per-song bank gets; the code for the others stays (msbank --design pairs, --doc-volume).
 # Earlier: hybrid-leads (thin_leads, promoted 2026-11-22), hybrid-loops (saw loops at half their nominal pitch and low
 # loops widened: promoted 2026-11-23, "waaaaay better"), hybrid-pads (msthin's pads_give_way: promoted 2026-11-23,
-# "sounds great!").
+# "sounds great!"), rom-oneshots (each generator that plays one PCM one-shot alone plays Munt's render of it whole
+# and once, OscConfig 2, msrompcm.rom_oneshot: promoted 2026-11-24, "as good or better").
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -49,20 +50,8 @@ stereo = true             # docs/iigs-midisynth.md "Real levels"). Quiet parts c
 rom_envelope = true
 dry = true
 rom_loops = true
+rom_oneshots = true
 folder = "Hybrid.Real"
-
-[profiles.rom-oneshots]   # trial (2026-11-24, plans/midisynth-rom-all.md R1): hybrid-real, plus each generator
-per_song = "hybrid"       # that plays one PCM one-shot alone (Trombone 1 and 2, Fr Horn 1, Fretless 2, Vibe 1)
-rom_attacks = true        # plays it whole and once (OscConfig 2): Munt's render of that partial alone, with its
-rom_oneshots = true       # pitch envelope, divided by its own ROM envelope (msrompcm.rom_oneshot), instead of a
-thin = true               # 2 KB sampled attack and a loop
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Rom.Oneshots"
-
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
