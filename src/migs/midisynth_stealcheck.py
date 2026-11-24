@@ -150,24 +150,38 @@ def plan_runs(game: games.GameInfo, profiles: list[str], songs: list[str], out: 
     return runs
 
 
-def sample(config: Path, mcp: Path, gs2: Path, runs: list[Run]) -> None:
+RECORD_BOOT_TIMEOUT_S = 240    # booting with SDL's disk audio driver takes longer (2026-11-22)
+
+
+def sample(config: Path, mcp: Path, gs2: Path, runs: list[Run], record: Path | None = None) -> None:
     """Boot `config` once and play every run's song, logging the 32 oscillators as JSONL:
     a header line, then {"t", "o": [[freq, control, vol, ptr, size, res] x 32], "tick"}
     lines (t: host seconds; tick, every TICK_EVERY lines: MSPLAY's 60 Hz tick count, the
     emulated clock) and
-    {"t", "mb": state} every so often."""
+    {"t", "mb": state} every so often.
+    `record`: GSSquared's output written there instead of to the speakers (SDL's disk audio
+    driver: 44.1 kHz stereo s16le, the whole session from launch), and each run's header gets
+    `rec_s`, the host seconds from launch to its song command, to find it in the file."""
+    import os
     from .gs2client import GS2
+    if record is not None:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        for k, v in (("SDL_AUDIO_DRIVER", "disk"), ("SDL_AUDIO_DISK_OUTPUT_FILE", str(record.resolve())),
+                     ("SDL_AUDIODRIVER", "disk"), ("SDL_DISKAUDIOFILE", str(record.resolve()))):   # SDL3, SDL2
+            os.environ[k] = v
     with GS2(str(mcp.resolve()), str(gs2.resolve())) as gs:
+        launched = time.monotonic()
         gs.call("launch", platform="IIgs", extra_args=[str(config.resolve())])
-        mb = Mailbox.find(gs)                               # (and looping off)
+        mb = Mailbox.find(gs, RECORD_BOOT_TIMEOUT_S if record else BOOT_TIMEOUT_S)   # (and looping off)
         for r in runs:
             r.log.parent.mkdir(parents=True, exist_ok=True)
             if not mb.command(3, r.folder_index) or mb.read()["folder"] != r.folder_index:
                 raise RuntimeError("MSPLAY didn't take the folder command")
             print(f"{r.profile} {r.song}: {r.seconds:.0f} s -> {r.log}", flush=True)
             with r.log.open("w") as f:
-                f.write(json.dumps({"profile": r.profile, "song": r.song, "seconds": r.seconds}) + "\n")
                 t0 = time.monotonic()
+                f.write(json.dumps({"profile": r.profile, "song": r.song, "seconds": r.seconds,
+                                    **({"rec_s": round(t0 - launched, 3)} if record else {})}) + "\n")
                 mb.command(1, r.song_index)
                 n, playing_at = 0, None
                 while (now := time.monotonic() - t0) < r.seconds + TAIL_S + (playing_at or 0):
@@ -667,6 +681,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--config", type=Path, required=True, help=".gs2 machine config booting the test disk")
             p.add_argument("--mcp", type=Path, default=Path("vendor/bin/gs2-mcp"))
             p.add_argument("--gs2", type=Path, default=Path("vendor/gssquared/GSSquared-x86_64.AppImage"))
+            p.add_argument("--record", type=Path, help="write GSSquared's audio here (raw 44.1 kHz stereo s16le)")
     args = ap.parse_args(argv)
     game = games.load(args.game)
     out = args.out or game.build_dir / "seq/stealcheck"
@@ -676,7 +691,7 @@ def main(argv: list[str] | None = None) -> int:
     only_songs = [s for a in args.only_songs for s in a.split()] if args.only_songs else None
     runs = plan_runs(game, profiles, songs, out, only, only_songs)
     if args.cmd == "run":
-        sample(args.config, args.mcp, args.gs2, runs)
+        sample(args.config, args.mcp, args.gs2, runs, args.record)
     text = []
     for r in runs:
         if not r.log.exists():
