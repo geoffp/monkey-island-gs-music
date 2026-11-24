@@ -411,9 +411,9 @@ def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor
 
 
 def rom_envelope(tb: bytes, mask: int, key: int, hold: float, pcm: np.ndarray | None,
-                 velocity: int = 100) -> bytes:
+                 velocity: int = 100, audible: float = 0.1) -> bytes:
     """The EnvelopeRec of a generator playing partials `mask` of timbre `tb` at `key`, from the
-    ROM alone (part_curve, fit_rom_envelope)."""
+    ROM alone (part_curve, fit_rom_envelope; `audible` as there)."""
     curve = part_curve(tb, mask, key, hold, hold + 2.5, pcm, velocity)
     off = int(hold * SR)
     release = None
@@ -422,7 +422,7 @@ def rom_envelope(tb: bytes, mask: int, key: int, hold: float, pcm: np.ndarray | 
         # where the MT-32's release (time 5) still has something to end
         pk = int(np.argmax(curve[:off])) / SR
         release = (part_curve(tb, mask, key, pk, pk + 2.5, pcm, velocity), pk)
-    return fit_rom_envelope(curve, hold, release=release)
+    return fit_rom_envelope(curve, hold, release=release, audible=audible)
 
 
 # ---------------------------------------------------------------------------

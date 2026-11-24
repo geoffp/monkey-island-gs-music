@@ -67,10 +67,33 @@ def best_periods(wave: np.ndarray, k_nom: int, exact: float = EXACT) -> tuple[in
     return max(good) if good else (0, max(c for _, c in scored))
 
 
+WHOLE_MAX = 8192            # rom_whole_loops: a whole ROM loop is stored in at most this many bytes
+WHOLE_MIN = 2048
+GRIT_STEP = 0.8             # the DOC steps a wave at least this many bytes per output sample (else grit)
+
+
+def whole_size(f_loop_low: float, n_harmonics: int) -> int:
+    """Bytes to store a whole ROM loop in: the smallest power of two, WHOLE_MIN to WHOLE_MAX,
+    that holds its harmonics and that the DOC steps through at least GRIT_STEP bytes per output
+    sample at the song's lowest key, where the loop repeats at `f_loop_low` Hz (fewer, and it
+    holds bytes unevenly: the grit bound of plans/midisynth-rom-pcm.md finding 3)."""
+    n = WHOLE_MIN
+    while n < WHOLE_MAX and (n * f_loop_low < GRIT_STEP * DOC_RATE or n < 2 * n_harmonics + 2):
+        n *= 2
+    return n
+
+
 def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np.ndarray, render_note,
-             hold: float, top_key: int, log=print):
+             hold: float, top_key: int, log=print, whole: bool = False):
     """`s` (an msbank part's Melodic) with its loop from the ROM, or None when the part isn't
-    one looped PCM wave (see the module docstring)."""
+    one looped PCM wave (see the module docstring).
+
+    `whole` (`rom_whole_loops`, plans/midisynth-rom-all.md R2): a wave with no exact short
+    period (wave 51, Marimba's body: 76 periods that drift, self-match 0.972) plays its whole ROM
+    loop instead of keeping the sampled loop, as the LA32 does: from the note-on, as the attack
+    (osc A, once) and then the loop (osc B), the same bytes, so the swap is seamless and the
+    part's start is the ROM's (the sampled attack is dropped). Stored at whole_size bytes,
+    band-limited to the song's top key, tuned from the LA32's truncated step."""
     t = mt32rom.Timbre.unpack(tb)
     ps = [q for q in t.partials if (mask >> q.index) & 1]
     if not ps or not all(q.pcm for q in ps):
@@ -101,6 +124,8 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
     wave = mt32rom.pcm_wave(pcm, w).astype(np.float64)
     k_nom = periods_in(wave, w.length, f_nom, step)
     k, corr = best_periods(wave, k_nom)
+    if not k and whole:
+        return _whole_loop(m, s, q, w, wave, step, f_nom, top_key, k_nom, corr, log)
     if not k:
         log(f"    {s.spec['name']:<15} rom loop: PCM {q.wave + 1} repeats nowhere near {k_nom} periods "
             f"(best self-match {corr:.3f}): sampled loop kept")
@@ -122,6 +147,31 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
         f"{min(LOOP_BYTES // 2 - 1, harmonics)} harmonics (to key {top_key}); "
         f"was {s.loop_cycles:.4f} cycles, now {cycles:.4f} ({1200 * math.log2(s.loop_cycles / cycles):+.1f} c)")
     return replace(s, loop=Wave(s.loop.name, to_doc(data / peak, 1.0)), loop_cycles=cycles)
+
+
+def _whole_loop(m: dict, s, q, w, wave: np.ndarray, step: float, f_nom: float, top_key: int, k_nom: int,
+                corr: float, log=print):
+    """rom_loop's `whole` case: `s` playing the whole ROM loop `wave` from the note-on."""
+    f_loop = step * SR / w.length                               # the loop repeats this often at the slot's key
+    harmonics = max(1, int(DOC_RATE / 2 / (f_loop * 2 ** ((top_key - m["key"]) / 12))))
+    harmonics = min(harmonics, w.length // 2 - 1)
+    low_key = m.get("low_key", m["key"])
+    n = whole_size(f_loop * 2 ** ((low_key - m["key"]) / 12), harmonics)
+    data = exact_cycle(wave, 1, out=n, harmonics=harmonics)
+    old = (np.frombuffer(s.loop.data, dtype=np.uint8).astype(np.float64) - 128) / 126
+    gain = (np.sqrt(np.mean(old ** 2)) or 1.0) / (np.sqrt(np.mean(data ** 2)) or 1.0)
+    data = data * gain
+    peak = max(1.0, float(np.max(np.abs(data))))
+    if peak > 1.0:
+        log(f"    {s.spec['name']:<15} rom whole loop clipped: scaled by {1 / peak:.2f}")
+    loop = Wave(s.loop.name, to_doc(data / peak, 1.0))
+    cycles = 440 * 2 ** ((m["key"] - 69) / 12) / f_loop          # nominal cycles the loop holds (msbank)
+    step_low = n * f_loop * 2 ** ((low_key - m["key"]) / 12) / DOC_RATE
+    log(f"    {s.spec['name']:<15} rom whole loop: PCM {q.wave + 1} ({w.length} samples, no exact period: "
+        f"best self-match {corr:.3f} near {k_nom}), {f_loop:.3f} loops/s at key {m['key']} "
+        f"({1200 * math.log2(f_loop * k_nom / f_nom):+.1f} c at {k_nom} periods), {n} B, {harmonics} harmonics "
+        f"(to key {top_key}), {step_low:.2f} B/sample at key {low_key}; attack dropped ({len(s.attack.data)} B)")
+    return replace(s, attack=loop, loop=loop, rate=n * f_loop, loop_cycles=cycles)
 
 
 # ---------------------------------------------------------------------------

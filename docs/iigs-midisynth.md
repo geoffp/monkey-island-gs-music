@@ -673,6 +673,44 @@ Promoted 2026-11-24 from the trial profile `rom-oneshots` (folder `Rom.Oneshots`
 - **Heard 2026-11-24** in GSSquared, all songs against `hybrid-real`: "These all sound as good or better." Promoted the same day.
 - **Pan jumps heard in that listening were GSSquared's.** Its mono mirroring (`soundglu.cpp` `ensoniq_mirror_mono_to_stereo`) copies one side to both speakers whenever every running oscillator shares a CA0. One-shot generators halt, so this trial left one side alone more often: MI161 flipped 85–89 times in 30 s with about 17 % of the sound mirrored, against `hybrid-real`'s 10 flips and 1.4 % (recorded through SDL's disk audio driver, `midisynth-stealcheck --record`, flips counted per 10 ms block). Real stereo hardware never mirrors. A fix (mirroring held off for 5 s of emulated time after both sides run) is upstream as jawaidbazyar2/gssquared PR #257, not merged as of 2026-11-24.
 
+## ROM tails and whole ROM loops (trial profiles `rom-tails`, `rom-whole-loops`, 2026-11-24)
+Stage R2 of plans/midisynth-rom-all.md, on `hybrid-real`. Two options, built as two trials so they can be heard apart: `rom-tails` (`rom_tails = true`) and `rom-whole-loops` (`rom_tails` plus `rom_whole_loops = true`; folders `Rom.Tails`, `Rom.WholeLoops`). Code: `msbank.rom_enveloped` and `msrompcm.rom_loop` (`whole`); tests in `tests/test_msbank.py` and `tests/test_msrompcm.py`.
+- **Found first: Marimba's wood ended 40-60 ms after the note-on.** Marimba's generator 2 is partial 3 alone (PCM wave 51) and the loudest part of the sound (+3.9 dB alone against the whole). Alone on the DOC, in `hybrid-real` (MI150, key 55), it fell 0 / −11 / −47 dB in 20 ms frames and was silent from 60 ms on. Munt's render of the partial alone goes 0 / −8 / −16 / −21 / −22 … −34 dB over 0.4 s and rings on. The cause is `mt32tva.fit_rom_envelope`'s rule for a generator with no sustain: it ends where its contour falls 20 dB below its peak (`audible = 0.1`), which frees voices sooner.
+- **`rom_tails`:** a generator with no sustain may fade further, to as far as −40 dB of its peak in 2 dB steps (`TAIL_DB`). It takes the lowest end that meets both of these tests:
+  - It still ends no later than the instrument's other generator would, for notes held 0.1, 0.25, 0.5, 1 and 2 s (`TAIL_HELDS`, `midisynth_voices.envelope_end`). MIDI Synth frees a voice only when both generators' envelopes reach 0 (ERS p.16, "Voice pressure" above), so the tail costs no voice time.
+  - Over the life of the old envelope, its level follows the ROM's contour (`mt32tva.part_curve`, mean |dB| floored at −40) no more than 1 dB worse than before (`TAIL_WORSE_DB`). The fit has only three decay segments, and a farther end can bend its start. MI165's Shakuhachi gen 1 refitted from D106/25 108/6 to D6/22 10/0 (3.0 dB off over its first 0.11 s, against 1.6), so it was refused.
+  - In MI1, 26 generators took a longer tail, all to −40 dB: Marimba gen 2 in every Marimba song, Trombone 1 and 2, Fr Horn 1, Vibe 1, Violin 2, Fretless 2, Taiko, BottleBlow, Sax 1 and Ice Rain parts (some are later replaced by a ROM one-shot's own envelope, or not used where the sound goes `single`). Each is closer to the ROM over a 2 s note (Marimba gen 2 1.1–1.5 → 0.3–0.4 dB; BottleBlow 7.6–9.1 → 6.5–7.7), and over the old envelope's life within the 1 dB allowance (Marimba 6.6–8.2 → 3.1–4.1 dB, closer; Violin 2 3.2 → 3.7, further).
+  - The banks' other differences are `real_levels`'s rescaling: it sets every level of the song from all its instruments, so a change in one moves others by a level or two.
+- **`rom_whole_loops` (with `rom_loops`):** a generator that plays one looped PCM wave with no exact short period plays the ROM's whole loop instead of the sampled attack and loop. `rom_loop` rejects such a wave: wave 51 repeats nowhere near its nominal 113–114 periods (best self-match 0.972 against `EXACT` 0.98).
+  - The loop is the ROM wave's 2048 samples, resampled (periodic, band-limited to the song's top key for the sound), to the smallest power of two from 2 to 8 KB that the DOC steps through at least 0.8 bytes per output sample at the song's lowest key (`whole_size`, the grit bound of plans/midisynth-rom-pcm.md finding 3).
+  - It is tuned from the LA32's truncated step (la32pcm), as `rom_loop` is. The same wave is osc A (one-shot) and osc B (loop) under OscConfig 3. So the part starts at the ROM loop's start, as the LA32's does: A one-shot starts from 0, and the swap to B lands where A ends. The DOC datasheet says a free-running oscillator halted by the CPU keeps its accumulator, so A rather than a free-running B starts the note.
+  - Only Marimba gen 2 uses it in MI1. Fantasy's partial 3 is also wave 51, but Fantasy's design is `single` (R1b).
+  - Sizes: 8 KB in MI150 and MI152 (lowest keys 36 and 43; MI150 steps 0.85 bytes a sample at 36), 2 KB in MI163 (lowest key 69), 4 KB in the other five.
+- **Against Munt** (gen 2 alone on the DOC against partial 3 alone through Munt, the slot's key and quartile keys): energy-weighted mean |dB| of 1/6-octave bands in 46 ms frames over the first second.
+
+  | song | `hybrid-real` | `rom-tails` | `rom-whole-loops` |
+  |---|---|---|---|
+  | MI150 | 15.5 13.6 13.1 | 2.5 2.7 2.2 | 2.6 1.8 1.7 |
+  | MI152 | 13.4 13.2 13.3 | 3.0 2.4 2.3 | 2.1 1.8 1.6 |
+  | MI158 | 13.4 12.9 13.5 | 3.4 2.6 3.5 | 2.9 2.5 2.5 |
+  | MI160 | 13.9 14.1 14.7 | 2.7 3.3 2.4 | 2.5 2.6 2.5 |
+  | MI162 | 13.3 13.3 13.9 | 3.0 2.8 3.6 | 2.6 2.3 2.7 |
+
+  docsim2 over the whole instrument hardly moves (MI150 −2.00 → −2.00 dB, MI152 −1.99 → −1.99): it compares loudness patterns after matching the level, so it doesn't see a tail 20 dB down or a timbre change inside it. (Measured before the contour guard; the guard accepted every Marimba tail.)
+- **DOC RAM:** `rom-tails` none. `rom-whole-loops` +23 pages in MI150 and MI152, +7 in MI154, 158, 160, 162 and 166, −1 in MI163 (the 2 KB loop replaces a 2 KB attack and a loop); the fullest is MI162 at 187 of 238.
+- *On the IIgs:* none new per tick. The same oscillators, OscConfig 3 and envelopes; a tail ends within the other generator's life, so no voice is held longer. MIDI Synth's envelope work for a longer decay segment is unmeasured.
+- **On the emulated DOC** (`just midisynth-stealcheck "150 160 162 163" "hybrid-real rom-tails rom-whole-loops"`, GSSquared). All play to the end, with no notes dropped by MIDI Synth. Steals (dropped / held / release / cut short):
+
+  | song | `hybrid-real` | `rom-tails` | `rom-whole-loops` |
+  |---|---|---|---|
+  | MI150 | 0/0/9/0 | 0/1/8/1 | 0/1/6/0 |
+  | MI160 | 0/0/13/0 | 0/0/16/0 | 0/1/13/0 |
+  | MI162 | 0/1/2/12 | 0/0/1/14 | 0/2/1/14 |
+  | MI163 | 0/0/9/0 | 0/0/12/0 | 0/1/9/0 |
+
+- **A side effect in the thinner (MI150):** Trombone 2's generator 1 (the PCM 23 one-shot) took a tail, and the refit lowered its second level (73 → 64 after `real_levels`). Its notes now fall below msthin's −12 dB audibility gate sooner, so 72 % of them start with none of its own audible (27 % before) and it counts as a lead (`LEAD_ALONE` 0.5). The thinner keeps a lead's notes, and in MI150 drum hits give way instead: 104 notes dropped against 80 (drums 42 against 15). Elsewhere the thinning is nearly the same: MI152 drops 60 notes against 55, MI161, MI166 and MI167 one more each, the other eleven songs the same.
+- **Not heard yet.** To listen: the Marimba songs MI150, 152, 154, 158, 160, 162, 163 and 166; for the other tails MI161 (Vibe 1, Violin 2), MI163 (BottleBlow, Trombone 1), MI167 and MI168 (Fr Horn 1, Trombone 1).
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

@@ -53,6 +53,33 @@ rom_loops = true
 rom_oneshots = true
 folder = "Hybrid.Real"
 
+[profiles.rom-tails]      # trial (2026-11-24, plans/midisynth-rom-all.md R2): hybrid-real, plus a generator that
+per_song = "hybrid"       # ends by itself fades further than -20 dB of its peak (to -40 at most) as long as it
+rom_attacks = true        # ends no later than the other generator, which holds the voice anyway (msbank.rom_enveloped).
+rom_tails = true          # Marimba's wood (partial 3) ended 40-60 ms in; Munt rings on at -22 to -34 dB for 0.4 s
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+folder = "Rom.Tails"
+
+[profiles.rom-whole-loops]  # trial (2026-11-24, plans/midisynth-rom-all.md R2): rom-tails, plus each generator
+per_song = "hybrid"         # that plays one looped PCM wave with no exact short period (wave 51: Marimba's wood)
+rom_attacks = true          # plays its whole ROM loop from the note-on (msrompcm.rom_loop `whole`), instead of a
+rom_whole_loops = true      # sampled attack and a one-cycle loop
+rom_tails = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+folder = "Rom.WholeLoops"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

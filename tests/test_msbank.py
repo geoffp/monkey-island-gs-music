@@ -143,3 +143,49 @@ def test_a_high_part_sampled_at_half_its_pitch_keeps_an_attack_midi_synth_can_tu
     s = sample_melodic({"program": 0, "key": 90, "name": "high"}, render, 1.0, f0=f / 2)
     octave, _, _ = dt.encode(dt.tuning_for(s.rate, 90, s.attack.size_code))
     assert octave >= 0
+
+
+def test_rom_tails_fade_further_only_within_the_other_generators_life(monkeypatch):
+    from migs import midisynth as ms
+    from migs import mt32tva
+    from migs.docram import Wave
+    from migs.mt32bank import Melodic
+
+    def env(decay_rate, sustain=0):
+        return ms.envelope(attack=(127, 31), decay1=(0 if not sustain else sustain, decay_rate), decay2=(sustain, 31),
+                           sustain=sustain, decay3_rate=31, release1=(0, 20), release2=(0, 31), release3_rate=31)
+    long_life = env(10)                         # 1.56 s full scale: the partner ends late
+    def rom_envelope(tb, mask, key, hold, pcm, velocity=100, audible=0.1):
+        if mask == 0b0011:
+            return long_life
+        return env(28 if audible >= 0.1 else 20)    # further down = slower to reach 0 (0.23 s)
+
+    from migs.midisynth_render import envelope_curve
+    from migs.munt import SR
+    monkeypatch.setattr(mt32tva, "rom_envelope", rom_envelope)
+    monkeypatch.setattr(mt32tva, "part_curve",          # the ROM's contour: the slow decay's
+                        lambda tb, mask, key, hold, seconds, pcm: envelope_curve(env(20), hold, seconds, fs=SR) / 127)
+    ctrl = type("C", (), {"timbre_bytes": lambda self, p: b""})()
+    s = Melodic({"name": "x"}, Wave("a", b"\x80"), Wave("l", b"\x80"), 1.0, 1.0, env(28), 1.0, 1.0)
+    parts = [mb.Part(0b0011, s), mb.Part(0b0100, s)]
+    m = {"program": 0, "key": 60}
+    same = mb.rom_enveloped(m, parts, ctrl, None, 2.0, log=lambda *a: None)
+    assert same[1].s.env == env(28)                                    # off: the -20 dB end
+    got = mb.rom_enveloped(m, parts, ctrl, None, 2.0, log=lambda *a: None, tails=True)
+    assert got[1].s.env == env(20) and got[0].s.env == long_life
+    long_life = env(25)                                                # partner ends sooner than the tail would
+    got = mb.rom_enveloped(m, parts, ctrl, None, 2.0, log=lambda *a: None, tails=True)
+    assert got[1].s.env == env(28)
+    long_life = env(10)                                                # a tail that misfits the ROM's start
+    monkeypatch.setattr(mt32tva, "part_curve",
+                        lambda tb, mask, key, hold, seconds, pcm: envelope_curve(env(28), hold, seconds, fs=SR) / 127)
+    got = mb.rom_enveloped(m, parts, ctrl, None, 2.0, log=lambda *a: None, tails=True)
+    assert got[1].s.env == env(28)
+
+
+def test_a_wave_used_as_attack_and_loop_is_placed_once():
+    from migs.docram import Wave
+    w = Wave("l", b"\x80" * 256)
+    assert mb.unique([w, Wave("a", b"\x80" * 256), w]) == [w, Wave("a", b"\x80" * 256)]
+    with pytest.raises(ValueError):
+        mb.unique([w, Wave("l", b"\x81" * 256)])
