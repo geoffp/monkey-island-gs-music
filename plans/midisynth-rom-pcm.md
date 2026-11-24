@@ -355,6 +355,8 @@ periodic, the partial holds about half the sound, and the sound is 201 s of one 
 after the user's verdict on `pairs-detuned`; 2a if OscConfig 1 checks out on the DOC.
 
 ## Left after `hybrid-real` (2026-11-23)
+The full plan for these is plans/midisynth-rom-all.md.
+
 `hybrid-real` is MI1's only per-song MIDI Synth profile. From the ROM it takes every TVA envelope (at the slot's key and a median velocity), wave 50's loop (Pipe Org 2) and the PCM attacks of Elec Org 2, Marimba and Panpipes. Still to try, in rough order of gain:
 1. **PCM partials alone in a generator.** Stage 2a only covers a generator that mixes PCM with synth (`msrompcm.attack_pair`, mask 0b11). In a two-partial timbre the design per sound gives each partial its own generator: Trombone 2 (PCM 23), Fretless 2 (PCM 36: 32 % of the sound), Violin 2 (PCM 46; built `single`). Partial 3 alone does the same in Trombone 1 and Fr Horn 1 (PCM 23), and in Vibe 1 (PCM 33). Those are still sampled from Munt. A ROM one-shot generator (osc A only, OscConfig 2) would carry the whole attack with its TVP pitch envelope baked in (`mt32tvp`), at Munt's truncated step.
 2. **Wave 51 whole** (Fantasy, Marimba p3): `rom_loop` rejects it, as there is no exact short period, and keeps a sampled loop. It loops whole on the LA32, so a DOC wave of its 2048 samples (raised ×2–×4 for grit) would keep the 18 % of its change that a one-cycle loop loses.
