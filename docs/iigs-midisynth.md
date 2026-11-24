@@ -605,7 +605,7 @@ Stage 2a of plans/midisynth-rom-pcm.md, on `pairs` (with `dry` and `rom_loops`).
 - **Envelope:** the synth partial's own ROM envelope (`mt32tva.rom_envelope` on its partial alone).
 - **Osc B:** the part's sampled loop and its tuning, taken at least 0.3 s in, where the one-shot has ended. It is re-levelled to the synth partial's own render under that envelope. Tuning the loop to the ROM's nominal pitch (+12 st +3 c for Elec Org 2's p2) instead scored 1.5–6 dB further from Munt: Munt's synth pitch isn't the nominal one. A loop from the synth partial's own render (−6.8 c where the pair's gave −4.6 c) scored 2–4 dB worse over 2 s, through the beat against generator 2.
 - **Level:** the part's loudness is scaled so the held note (0.3–1.0 s, rendered offline) matches the sampled part's: ×0.6–0.85.
-- **In MI1:** Elec Org 2 (PCM 22, 90–205 ms), Marimba (PCM 32, 50–100 ms) and Panpipes (PCM 28, 95 ms), each pair 1-2. That's 22 slots in 13 songs. Marimba's click loses 32–44 % of its energy to the 2× limit (its synth partial's envelope starts from 0 over ~30 ms); the others lose none. Trombone 2, Violin 2, Fretless 2 and Vibe aren't played in MI1.
+- **In MI1:** Elec Org 2 (PCM 22, 90–205 ms), Marimba (PCM 32, 50–100 ms) and Panpipes (PCM 28, 95 ms), each pair 1-2. That's 22 slots in 13 songs. Marimba's click loses 32–44 % of its energy to the 2× limit (its synth partial's envelope starts from 0 over ~30 ms); the others lose none. Trombone 1 and 2, Fr Horn 1, Violin 2, Fretless 2 and Vibe 1 are played in MI1 but don't qualify: the design gives their PCM partial a generator of its own ("ROM one-shots" below).
 - **docsim2 against dry Munt** (slot and quartile keys; lower is closer), first 0.3 s / 2 s:
 
 | | 0.3 s | 2 s |
@@ -623,6 +623,54 @@ Stage 2a of plans/midisynth-rom-pcm.md, on `pairs` (with `dry` and `rom_loops`).
 - **Fix:** each ROM-attack part is built twice, with the synth partial's ROM envelope as it is and with its attack segment instant (rate 31: no boost, the loop at full level up to ~30 ms early). The build keeps whichever scores closer to Munt over the first 0.3 s (docsim2, `msrompcm.ATTACK_SCORE_S`). Marimba takes the instant attack in all 9 songs (0.3 s: 1.0–1.9 dB closer than `pairs`, against −0.04 to +0.9 with the boost). Panpipes keeps the ROM's slow attack in all 4: instant scored 1.7–2.5 dB further, as its pipe tone does rise slowly. Elec Org 2's is instant in the ROM already. Heard 2026-11-22: "not gone, but it's somewhat less audible".
 - **Recording GSSquared** (2026-11-22): SDL's disk audio driver writes what the emulator plays to a file, with nothing on the speakers: run with `SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=out.raw` (SDL3; `SDL_AUDIODRIVER`/`SDL_DISKAUDIOFILE` for SDL2). GSSquared writes 44.1 kHz stereo signed 16-bit little-endian, the whole session including boot. Boot takes longer this way: `midisynth_stealcheck.BOOT_TIMEOUT_S` (60 s) had to be raised to 240. MI158's Marimba recorded alone (its channel kept, everything else removed from the sequence): generator 2 (right, PCM 51 at +27 st) holds about 25 dB below generator 1 (left) after the hit (oscillator volume 1). In Munt partial 3 is about 28.6 dB below partials 1–2, but in the centre. On the DOC it is alone on one side. Heard 2026-11-22 (user, from these recordings split by side): the off-key note is "all in the right side, and it really is present in the Munt renders also. So I think I may just have to live with this!" So it is generator 2, PCM 51, the MT-32's own sound, made easier to hear by sitting alone on one side. Left as it is. Not tried: generator 2 placed with generator 1 instead of opposite it (msstereo).
 - **The off-key note is the MT-32's own** (measured 2026-11-22: MI158's Marimba at its sampled key 62, peaks in dB below the fundamental). Munt's render of the whole timbre has a partial at **9.57× f0** (39.1 semitones up: neither an octave nor a fifth, so it sounds off-key) at −7 dB in the first 50 ms, the struck bar's overtone in PCM 32. It is −25 dB at 50–150 ms and −31 dB at 150–400 ms, carried by partial 3 (PCM 51, +27 st) after the hit. Generator 1 alone in Munt: −10 dB. `pairs` generator 1: −12 dB, so the sampled attack had been softening it. `pairs-rom-attack` generator 1: −7 dB, as Munt's. No peak in the DOC renders is missing from Munt's. Inharmonic energy above 1.5 kHz in the first 150 ms (MI158 keys 55–74, MI162 57–76): `pairs-rom-attack` is 1–3 dB above Munt, `pairs` 1–5 dB below. So the ROM attack plays the overtone about as loud as the MT-32 does, and `pairs` played it quieter. Neither has a DOC artefact (aliasing or a wrong pitch) that adds a note. MI162's left side is generator 1, the hit with the overtone. Munt renders for comparison: dry. On the MT-32 the reverb may soften it; not checked.
+
+## ROM one-shots (`rom_oneshots = true`, trial profile `rom-oneshots`, folder `Rom.Oneshots`, 2026-11-24)
+Stage R1 of plans/midisynth-rom-all.md, on `hybrid-real`. A generator that plays one PCM one-shot alone (no synth partial, no other PCM partial) plays Munt's render of that partial whole and once, with **OscConfig 2** (A once, B silent), instead of a 2 KB attack sampled from it (0.12 s) and a one-cycle loop under its ROM envelope. Code: `msrompcm.rom_oneshot`, `msbank.oneshot_part`; `tests/test_msrompcm.py`.
+- **Which generators.** In a timbre with two partials, the design per sound puts each in its own generator (Trombone 2, Fretless 2, Violin 2). Partial 3 alone takes generator 2 in Trombone 1, Fr Horn 1, Vibe 1 and Taiko. In MI1: 15 generators in 11 songs:
+  - PCM 23, the brass attack: Trombone 2 (MI150, 151), Trombone 1 (MI163, 165, 167, 168), Fr Horn 1 (MI167, 168);
+  - Fretless 2's PCM 36 (MI162);
+  - Vibe 1's PCM 33 (MI161, 162);
+  - Violin 2's PCM 46 (MI161);
+  - Xylophone's PCM 34 (MI160, 162; the other partials are 30 dB down, so it is one generator);
+  - Taiko's PCM 1 (MI166).
+  - Not covered: Shakuhachi's generator 1, a one-shot (PCM 49) with a looped PCM partial (54) in it. That needs the loop whole (R2).
+- **Osc A:** the partial alone (Munt, dry, from its onset), so the TVP's pitch envelope and the LA32's step truncation are in it. It is trimmed where it stays 40 dB below its peak (65–565 ms), then divided by the generator's own ROM envelope (`mt32tva.rom_envelope`, which already follows the PCM sample's contour), with the boost capped at 8× and peaks limited to 2× the render's peak. So envelope × wave gives the render, and the envelope still frees the voice where the ROM's does.
+  - The wave is stored at 26 kHz, or lower to fit 8 KB, padded silent to a power of two: 2–8 KB.
+  - It is never stored slower than MIDI Synth's lowest tuning (octave 0) plays at the slot's key.
+  - Four were slowed to fit: Trombone 2 MI150 21.3 kHz, Trombone 1 MI165 21.0, Fr Horn 1 MI167 23.1, Fretless 2 14.5. At the slot's key, Fretless 2 steps 0.55 stored samples per DOC sample (26.32 kHz): each byte is held about twice. That is under the 0.8 grit bound of plans/midisynth-rom-pcm.md finding 3, for a bass sound. The others step 0.8–1.0.
+  - A `cut` test that a rounding error had tripped (a rate slowed to fit held it all, yet faded its last 10 %) now allows one sample. `rom_attack`, which shares the code (`msrompcm.oneshot_wave`), had no attack slowed to fit in MI1 (all ≤ 205 ms), so `hybrid-real` is unchanged.
+- **Envelope:** the generator's ROM envelope, built twice: with its attack segment as the ROM's and with it instant. The build keeps whichever scores closer to Munt over the first 0.3 s, as `rom_attack` does. Instant won in 13 of 15; Trombone 2 in MI151 and Taiko kept the ROM's.
+- **Level: from Munt's balance, not the sampled part's.** The one-shot's loudness is set so that, over a note's first 0.5 s, it stands against the instrument's loudest other generator as its partials alone stand in Munt. Each generator is rendered alone on the DOC; each partial set alone through Munt (the pairs add up to the whole within −47 to −55 dB, "Pairs" above).
+  - Matching the sampled part instead would have kept its error. **The sampled PCM one-shot generators in `hybrid-real` play 4.6–8.7 dB too quiet against their synth partials**:
+    - Trombone 1: Munt −14.5 to −16.9 dB, sampled −20.8 to −23.4;
+    - Trombone 2: −14.2/−15.2 against −19.7/−19.8;
+    - Fr Horn 1: −21.5/−22.4 against −27.0/−27.3;
+    - Vibe 1: −18.5/−19.2 against −26.4/−26.9;
+    - Violin 2: −23.6 against −32.3.
+  - Fretless 2 (−2.7 against −2.6) and Taiko (−2.8 against −1.7) were right.
+  - So the brass attack and Vibe 1's hit come out 5–9 dB louder than in `hybrid-real`, at Munt's balance.
+  - Cause not traced: the sampled attack is flattened by the render's RMS envelope, then played under a ROM envelope that decays faster than the flattening assumed.
+  - Xylophone has no other generator, so it keeps the sampled part's level.
+- **docsim2 against dry Munt** (slot and quartile keys; lower is closer):
+  - **First 0.3 s:**
+    - Taiko 6.1 dB closer (−1.27 → −7.41);
+    - Trombone 2 in MI151 1.9 further;
+    - everything else within 0.9 dB, either way: Trombone 1 0.4–0.8 further, Fr Horn 1 0.3–0.6 closer, Xylophone 0.5 further, Vibe 1 0.5–0.9 further.
+  - **Whole note (2 s):** within 0.5 dB everywhere (Trombone 2 MI151 0.9 further).
+  - docsim2 compares loudness patterns after matching the total level, so it hardly sees a balance between generators. These scores say the trial is no worse in shape; they don't measure the louder attacks.
+- **DOC RAM:** +15 to +50 pages a song (2–8 KB a one-shot, less the 256 B–1 KB loop it replaces). The fullest: MI162 130 → 180 and MI167 129 → 175, of 238.
+- **Thinning:** the same envelopes, so nearly the same notes give way. MI150 drops 80 notes against 104, MI161, MI162 and MI167 one fewer each, the rest the same.
+- **On the emulated DOC** (`just midisynth-stealcheck "150 162 165 167" "hybrid-real rom-oneshots"`, GSSquared). All four play to the end. Steals (dropped / held / release / cut short), `hybrid-real` against `rom-oneshots`:
+
+  | song | `hybrid-real` | `rom-oneshots` |
+  |---|---|---|
+  | MI150 | 0/0/9/0 | 0/0/8/1 |
+  | MI162 | 2/2/1/22 | 0/0/0/12 |
+  | MI165 | 0/0/1/0 | 0/1/2/0 |
+  | MI167 | 0/0/5/1 | 0/0/4/0 |
+
+- *On the IIgs:* none new. The same oscillators and envelopes; OscConfig 2 runs A once and leaves B halted, where OscConfig 3 swapped to B. MIDI Synth's interrupt work for either is unmeasured.
+- **Not heard yet.** To listen: MI150 and MI151 (Trombone 2), MI162 (Fretless 2, Vibe 1, Xylophone), MI165, MI167 and MI168 (Trombone 1, Fr Horn 1), MI166 (Taiko), MI161 (Vibe 1, Violin 2).
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.

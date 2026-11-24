@@ -62,3 +62,28 @@ def test_only_a_mixed_pcm_one_shot_and_synth_pair_gets_a_rom_attack():
     assert msrompcm.attack_pair(looped, 0b11, table) is None
     ring = NS(partials=t.partials, pairs=lambda: [(4, list(t.partials))])
     assert mt32rom.PARTIAL_MIX[4 - 1] not in (0, 3) and msrompcm.attack_pair(ring, 0b11, table) is None
+
+
+def test_only_a_pcm_one_shot_alone_in_its_generator_is_played_whole():
+    from types import SimpleNamespace as NS
+    table = [NS(loop=False), NS(loop=True)]
+    p = lambda i, pcm, wave=0: NS(index=i, pcm=pcm, wave=wave)
+    t = NS(partials=(p(0, True), p(1, False), p(2, True, 1)))
+    assert msrompcm.lone_oneshot(t, 0b001, table).index == 0      # Trombone 2's PCM 23, split from its synth partial
+    assert msrompcm.lone_oneshot(t, 0b011, table) is None           # with a synth partial: rom_attack's case
+    assert msrompcm.lone_oneshot(t, 0b010, table) is None           # a synth partial
+    assert msrompcm.lone_oneshot(t, 0b100, table) is None           # a looped PCM wave: rom_loop's case
+
+
+def test_a_one_shot_wave_fits_8_kb_is_a_power_of_two_and_midi_synth_can_tune_it():
+    from migs import midisynth_tuning as dt
+    from migs.munt import SR
+    x = np.sin(np.arange(int(0.9 * SR)) * 0.05)          # 0.9 s: too long for 8 KB at ATTACK_RATE
+    a, rate, size, cut, lost = msrompcm.oneshot_wave(x, np.ones(len(x)), 10.0, 110.0, 45)
+    assert size <= msrompcm.MAX_ATTACK_BYTES and size & (size - 1) == 0 and len(a) <= size
+    assert not cut and abs(rate - msrompcm.MAX_ATTACK_BYTES / 0.9) < 2      # slowed to fit, whole
+    dt.encode(dt.tuning_for(rate, 45, (size // 256).bit_length() - 1))     # in MIDI Synth's range
+    short = x[:int(0.05 * SR)]
+    a, rate, size, cut, lost = msrompcm.oneshot_wave(short, np.ones(len(short)), 10.0, 110.0, 96)
+    assert rate >= dt.bytes_per_second(96, -4.0, (size // 256).bit_length() - 1)   # raised to octave 0 at key 96
+    dt.encode(dt.tuning_for(rate, 96, (size // 256).bit_length() - 1))

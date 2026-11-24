@@ -20,6 +20,7 @@ Every stage: a preflight (a seconds-long invariant check, then one song, then al
 - **The pitch per key** the ROM predicts (pitch word, s2 stretch, the 1/256 step truncation) against each slot's MIDI Synth tuning: an error table per sound and key, in cents. MIDI Synth's fine step is 1.56 c, so anything over about 1 c is a real error to fix in tuning.
 
 ### R1: PCM partials alone in a generator (`rom_oneshots`) — start here
+**Built 2026-11-24** as the trial profile `rom-oneshots` (folder `Rom.Oneshots`). The results and what was found are in docs/iigs-midisynth.md "ROM one-shots": 15 generators, including Xylophone, Violin 2 and Taiko. Its levels follow Munt's balance, because the sampled parts were 5–9 dB too quiet. Single zones only: zones weren't needed by the grit bound except for Fretless 2 (0.55). Shakuhachi was moved to R2. Awaiting listening.
 Stage 2a only handles a generator mixing one PCM one-shot with one synth partial (`msrompcm.attack_pair`). These PCM partials are still sampled as an ordinary attack plus loop:
 
 | sound | songs | generator | partials |

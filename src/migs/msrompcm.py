@@ -219,21 +219,82 @@ def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, rende
     cyc = (np.frombuffer(s.loop.data, dtype=np.uint8).astype(np.float64) - 128) / 126
     e_at = float(e[min(len(e) - 1, int(0.35 * SR))]) or 1.0
     b_data = cyc * (np.sqrt(np.mean(seg ** 2)) / (np.sqrt(np.mean(cyc ** 2)) or 1.0)) / e_at
-    a_data, lost = flattened(x_p, e[:n], HEADROOM * float(np.max(np.abs(b_data))))
-    # store A at ATTACK_RATE (lower if it won't fit), in a power of two, padded silent
-    rate = min(ATTACK_RATE, max(MAX_ATTACK_BYTES * SR / n, 20 * f0))
-    dur = min(n / SR, MAX_ATTACK_BYTES / rate)
-    k = max(1, int(dur * rate))
-    a = resample(a_data[:int(dur * SR)], k)
-    if dur < n / SR:                                             # cut: fade the last 10 %
-        f = max(1, k // 10)
-        a[-f:] *= np.linspace(1, 0, f)
-    size = max(256, 1 << (k - 1).bit_length())
+    a, rate, size, cut, lost = oneshot_wave(x_p, e[:n], HEADROOM * float(np.max(np.abs(b_data))), f0, key)
     peak = max(float(np.max(np.abs(a))), float(np.max(np.abs(b_data)))) or 1.0
     a_bytes = to_doc(a, peak).ljust(size, bytes([128]))
     log(f"    {s.spec['name']:<15} rom attack: PCM {p.wave + 1} (partial {p.index + 1}) {n / SR * 1000:.0f} ms "
-        f"to -{TRIM_DB:.0f} dB, {size} B at {rate:.0f} Hz{' (cut)' if dur < n / SR else ''}, flattened by partial "
+        f"to -{TRIM_DB:.0f} dB, {size} B at {rate:.0f} Hz{' (cut)' if cut else ''}, flattened by partial "
         f"{q.index + 1}'s envelope ({100 * lost:.0f} % of its energy missing: {MAX_BOOST:g}x boost cap, "
         f"{HEADROOM:g}x loop-peak limit), envelope attack {'instant' if instant else f'rate {env[1]}'}")
     return replace(s, attack=Wave(s.attack.name, a_bytes), loop=Wave(s.loop.name, to_doc(b_data, peak)),
                    rate=rate, env=env)
+
+
+def oneshot_wave(x: np.ndarray, e: np.ndarray, limit: float, f0: float, key: int) -> tuple[np.ndarray, float, int, bool, float]:
+    """(wave, stored rate, its power-of-two size, cut, energy share lost to flattening) of a
+    one-shot `x` (Munt, at SR) flattened by envelope `e` (0-1, at SR): stored at ATTACK_RATE,
+    lower if it won't fit MAX_ATTACK_BYTES (not below 20 x f0, nor below MIDI Synth's lowest
+    tuning at `key`); a cut one fades over its last 10 %."""
+    from scipy.signal import resample
+
+    from . import midisynth_tuning as dt
+    n = len(x)
+    y, lost = flattened(x, e[:n], limit)
+    rate = min(ATTACK_RATE, max(MAX_ATTACK_BYTES * SR / n, 20 * f0))
+    for _ in range(3):              # no slower than MIDI Synth's lowest tuning (octave 0) plays at `key`
+        dur = min(n / SR, MAX_ATTACK_BYTES / rate)
+        k = max(1, int(dur * rate))
+        code = (max(256, 1 << (k - 1).bit_length()) // 256).bit_length() - 1
+        lowest = dt.bytes_per_second(key, -4.0, code) * 1.001
+        if rate >= lowest:
+            break
+        rate = lowest
+    a = resample(y[:int(dur * SR)], k)
+    cut = dur < (n - 1) / SR            # (not by a rounding error: a rate slowed to fit holds it all)
+    if cut:
+        f = max(1, k // 10)
+        a[-f:] *= np.linspace(1, 0, f)
+    return a, rate, max(256, 1 << (k - 1).bit_length()), cut, lost
+
+
+def lone_oneshot(t: mt32rom.Timbre, mask: int, table) -> mt32rom.Partial | None:
+    """The PCM partial when generator `mask` plays one PCM one-shot alone (no synth partial, no
+    other PCM: plans/midisynth-rom-all.md R1), else None."""
+    ps = [q for q in t.partials if (mask >> q.index) & 1]
+    if len(ps) != 1 or not ps[0].pcm or table[ps[0].wave].loop:
+        return None
+    return ps[0]
+
+
+def rom_oneshot(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, render_note, hold: float,
+                log=print, instant: bool = True):
+    """`s` (an msbank part's Melodic, its envelope already the ROM's) as one whole one-shot
+    (OscConfig 2, `rom_oneshots`, plans/midisynth-rom-all.md R1): osc A plays Munt's render of
+    the PCM partial alone, from its onset to TRIM_DB below its peak, with the TVP's pitch
+    envelope in it, divided by the generator's own ROM envelope so their product is the render
+    (boost capped); osc B is silent. None when the part isn't a lone PCM one-shot. `instant`:
+    the envelope's attack at rate 31, as rom_attack."""
+    from .audio import onset
+    from .midisynth_render import envelope_curve
+    t = mt32rom.Timbre.unpack(tb)
+    p = lone_oneshot(t, mask, ctrl.pcm_table())
+    if p is None:
+        return None
+    key = m["key"]
+    env = bytearray(s.env)
+    if instant:
+        env[1] = 31
+    env = bytes(env)
+    e = envelope_curve(env, hold, hold + 2.5, fs=SR) / 127
+    x = render_note(timbre=mt32rom.with_partials(tb, mask), key=key, hold=hold)
+    x = x[onset(x):]
+    x = x[:trimmed_length(x)]
+    n = len(x)
+    f0 = 440 * 2 ** ((key - 69 + p.coarse + p.fine / 100) / 12)
+    a, rate, size, cut, lost = oneshot_wave(x, np.pad(e, (0, max(0, n - len(e)))),
+                                            HEADROOM * float(np.max(np.abs(x))), f0, key)
+    a_bytes = to_doc(a, float(np.max(np.abs(a))) or 1.0).ljust(size, bytes([128]))
+    log(f"    {s.spec['name']:<15} rom one-shot: PCM {p.wave + 1} (partial {p.index + 1}) {n / SR * 1000:.0f} ms "
+        f"to -{TRIM_DB:.0f} dB, {size} B at {rate:.0f} Hz{' (cut)' if cut else ''}, flattened by its own envelope "
+        f"({100 * lost:.0f} % of its energy missing), envelope attack {'instant' if instant else f'rate {env[1]}'}")
+    return replace(s, attack=Wave(s.attack.name, a_bytes), rate=rate, env=env)

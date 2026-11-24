@@ -51,6 +51,18 @@ dry = true
 rom_loops = true
 folder = "Hybrid.Real"
 
+[profiles.rom-oneshots]   # trial (2026-11-24, plans/midisynth-rom-all.md R1): hybrid-real, plus each generator
+per_song = "hybrid"       # that plays one PCM one-shot alone (Trombone 1 and 2, Fr Horn 1, Fretless 2, Vibe 1)
+rom_attacks = true        # plays it whole and once (OscConfig 2): Munt's render of that partial alone, with its
+rom_oneshots = true       # pitch envelope, divided by its own ROM envelope (msrompcm.rom_oneshot), instead of a
+thin = true               # 2 KB sampled attack and a loop
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+folder = "Rom.Oneshots"
+
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
