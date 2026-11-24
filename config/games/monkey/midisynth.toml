@@ -19,8 +19,9 @@ folder = "Shared.Bank"
 source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 program numbers and rhythm keys)
 
 # Every per-song profile has stereo = true (the MT-32's panning through the wavelists' Stereo fields,
-# src/migs/msstereo.py; user 2026-11-21: "sounds great"), doc_volume = true (2026-11-21: wavelist volumes go through the real
-# DOC's measured curve, src/migs/msvolume.py, as the NTP builds do; quiet in emulators; `false` for an emulator build),
+# src/migs/msstereo.py; user 2026-11-21: "sounds great"), real_levels = true (since 2026-11-23; before, doc_volume =
+# true from 2026-11-21: only the wavelist volumes through the real DOC's measured curve, src/migs/msvolume.py; real_levels
+# puts each note's level in its velocity through it; quiet parts too loud in emulators; drop it for an emulator build),
 # thin = true (each sequence thinned to 7 voices, src/migs/msthin.py: inner chord notes give way before bass, lead and
 # drums, so MIDI Synth never steals) and rom_envelope = true (each generator's envelope from the MT-32 ROM's TVA data,
 # src/migs/mt32tva.py, instead of fitted to the render). The last two on every profile since 2026-11-21 (user's decision,
@@ -33,53 +34,23 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # with only its sounds, one slot per MT-32 program. Instrument designs side by side. Retired 2026-11-22 (user: prune them,
 # after Pairs.Hybrid "does sound better"): song (single), pairs-stereo-render, pairs-detuned, pairs-together; their code
 # stays (msbank --design single, --stereo-render, --detuned, --pairs-together; docs/iigs-midisynth.md).
-[profiles.pairs]          # generator 1 plays MT-32 partial pair 1-2, generator 2 pair 3-4 (docs/mt32-rom.md)
-per_song = "pairs"
-thin = true
-stereo = true
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Pairs"
-
-[profiles.pairs-rom-attack]  # trial (plans/midisynth-rom-pcm.md stage 2a): pairs, but a generator that is a PCM one-shot
-per_song = "pairs"        # mixed with a synth partial plays both at once (OscConfig 1, measured: just midisynth-osctest):
-rom_attacks = true        # osc A the one-shot (the PCM partial alone, dry, divided by the synth partial's ROM envelope),
-thin = true               # osc B the sampled loop under that envelope (src/migs/msrompcm.py). MI1: Elec Org 2, Marimba,
-stereo = true             # Panpipes
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Pairs.RomAtk"
-
-# Retired 2026-11-22: hybrid-leads (Hybrid.Leads), the trial thin_leads: promoted, msthin keeps leads in every thinned profile.
-# Retired 2026-11-23: hybrid-loops (Hybrid.Loops), saw loops at half their nominal pitch and low loops widened:
-# promoted (user: "waaaaay better"), msbank does both in every per-song profile.
-[profiles.pairs-hybrid]   # trial (2026-11-22): the design per sound, to keep the MT-32's stereo image without lone odd
-per_song = "hybrid"       # generators (msbank.hybrid_parts): beating pairs stay pairs on one side; lopsided pairs (either
-rom_attacks = true        # generator alone far from the whole sound) become `single`, panned as the MT-32 (except with a
-thin = true               # ROM attack: Marimba stays pairs, one side); the rest stay split pairs. Else pairs-rom-attack.
-stereo = true
-doc_volume = true
-rom_envelope = true
-dry = true
-rom_loops = true
-folder = "Pairs.Hybrid"
-
-[profiles.hybrid-real]    # trial (2026-11-23): pairs-hybrid for a real IIgs. MIDI Synth writes the DOC volume
-per_song = "hybrid"       # register at most 125 and scales it linearly by velocity, CC7 and envelope, so a
-rom_attacks = true        # third of the notes peaked at register 27 or under, where the real chip's curve is
-thin = true               # all but silent (docs/iigs-midisynth.md "Real levels"). Each note's level goes in its
-real_levels = true        # velocity instead, through the measured curve (msvolume.real_levels; replaces
-stereo = true             # doc_volume). Quiet parts come out too loud in emulators, whose DOC is linear.
+# Retired 2026-11-23 (user: "hybrid-real is the winner, and the only trial that survives"): pairs (Pairs),
+# pairs-rom-attack (Pairs.RomAtk) and pairs-hybrid (Pairs.Hybrid). So the design per sound (hybrid), ROM attacks and
+# real levels are what every MI1 per-song bank gets; the code for the others stays (msbank --design pairs, --doc-volume).
+# Earlier: hybrid-leads (thin_leads, promoted 2026-11-22), hybrid-loops (saw loops at half their nominal pitch and low
+# loops widened: promoted 2026-11-23, "waaaaay better"), hybrid-pads (msthin's pads_give_way: promoted 2026-11-23,
+# "sounds great!").
+[profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
+per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
+rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
+thin = true               # curve (msvolume.real_levels, instead of doc_volume: MIDI Synth's register is at most 125
+real_levels = true        # and scaled linearly, so a third of the notes peaked at register 27 or under;
+stereo = true             # docs/iigs-midisynth.md "Real levels"). Quiet parts come out too loud in emulators.
 rom_envelope = true
 dry = true
 rom_loops = true
 folder = "Hybrid.Real"
 
-# retired 2026-11-23: hybrid-pads (msthin's pads_give_way, heard "sounds great!": now the default in every thinned profile)
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:

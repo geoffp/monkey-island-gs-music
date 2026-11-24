@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("build", "run"):
         p = sub.add_parser(name)
-        p.add_argument("--profile", default="pairs")
+        p.add_argument("--profile", default="hybrid-real")
         p.add_argument("--song", default="160")
         p.add_argument("-o", "--out-dir", type=Path, help="default build/<game>/seq/keytest")
         if name == "run":
