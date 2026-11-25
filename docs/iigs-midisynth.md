@@ -711,6 +711,35 @@ Promoted 2026-11-24 from the trial profile `rom-whole-loops` (folder `Rom.WholeL
 - **A side effect in the thinner (MI150):** Trombone 2's generator 1 (the PCM 23 one-shot) took a tail, and the refit lowered its second level (73 → 64 after `real_levels`). Its notes now fall below msthin's −12 dB audibility gate sooner, so 72 % of them start with none of its own audible (27 % before) and it counts as a lead (`LEAD_ALONE` 0.5). The thinner keeps a lead's notes, and in MI150 drum hits give way instead: 104 notes dropped against 80 (drums 42 against 15). Elsewhere the thinning is nearly the same: MI152 drops 60 notes against 55, MI161, MI166 and MI167 one more each, the other eleven songs the same.
 - **Heard 2026-11-24** in GSSquared: "I think ROM.WHOLELOOPS sounds fantastic." Promoted the same day, including MI150's thinning change (Trombone 2 as a lead, more drum hits given way).
 
+## ROM one-shots under quiet layers (trial profile `rom-quiet-layers`, folder `Rom.QuietLayer`, 2026-11-24)
+The rest of R2 (plans/midisynth-rom-all.md). The wave 53 and 54 loops were measured first, each partial alone through Munt (dry, held 1 s) against its whole sound, RMS over 0.05–1 s:
+
+| sound | partial | key | level against the sound |
+|---|---|---|---|
+| Pipe Org 2 | p1, PCM 54 | 74 | −35.6 dB |
+| Chorale | p3, PCM 54 | 63 | −34.2 |
+| Panpipes | p3, PCM 54 | 76 | −37.3 |
+| Shakuhachi | p2, PCM 54 | 69 | −31.9 |
+| BottleBlow | p2, PCM 54 | 69 | −37.2 |
+| Vibe 1 | p1, PCM 53 | 75 | −39.9 |
+
+- **Wave 54, the breaths:** every one is more than 30 dB under its sound, the plan's bar for being worth a wave. None gets a loop of its own.
+- **Wave 53 (Vibe 1):** a strike transient, not a loop worth playing. Against the whole sound it's −15 to −17 dB in the first 20 ms (keys 63, 75, 84), −30 to −35 dB by 50 ms and −38 to −42 dB after 0.1 s. The sampled attack already carries it. The OscConfig 0 plan is dropped.
+- **What's left is the one-shot those breaths sit beside.** A generator that holds a PCM one-shot with other PCM partials next to it (Shakuhachi p1 PCM 49 + p2) wasn't a lone one-shot to `rom_oneshots`, so it stayed a sampled attack with a one-cycle loop. `rom_quiet_layers` (`msbank.oneshot_part`, `msrompcm.loud_mask`) leaves out such a generator's looped PCM partials when they're more than `QUIET_DB` (20 dB) under the whole sound, and plays the one-shot as R1 does, with that partial's own ROM envelope. They're measured against the whole sound, not the generator's loudest partial: Shakuhachi's breath is only 13 dB under its chiff in the attack but 30 dB under the sound. The one-shot itself is always kept, because a short sound measures quiet over a held note (PCM 49 is −22 dB against the sound).
+- **What it changes:**
+  - Shakuhachi gen 1 (MI165): PCM 49 alone, 105 ms, breath −31 dB left out.
+  - BottleBlow (MI160, 162, 163): built as `single` before; now pairs, with PCM 29 as a ROM one-shot in gen 1 (80–180 ms; breath p2 −37 to −38 dB left out) and p3 + p4 sampled in gen 2. It takes Munt's balance between them, as R1 does.
+  - Sax 1 (MI163): `single` before; now pairs, with PCM 30 (220 ms) as a one-shot in gen 2 (p3, PCM 31, −65 dB, left out) and the saw pair in gen 1.
+  - This covers part of R1b for BottleBlow and Sax 1. Their in-between pan is lost: the pair sits on one side (`pairs kept on one side`).
+- **Against Munt:** whole-sound band distance (1/6-octave bands, 46 ms frames, scratch script, each slot's score keys), 0–0.3 s / 0–1 s, `hybrid-real` → `rom-quiet-layers`:
+  - BottleBlow: MI160 3.9–4.2 / 2.2–2.5 → 3.7–4.1 / 2.0–2.6; MI162 3.9–4.2 / 2.3–2.5 → 3.6–3.8 / 2.2; MI163 3.7–4.1 / 2.3–2.4 → 3.8–4.0 / 2.2–2.4.
+  - Shakuhachi (MI165): 2.6–3.5 / 3.5–4.0 → 2.5–3.5 / 3.5–4.1.
+  - Within ±0.4 dB: the measure can't tell them apart. What changes is the attack, which is now the ROM's own sample instead of Munt's render resampled into a sampled attack and loop. Only listening can judge it.
+- **DOC RAM:** MI160 165 → 181 pages, MI162 187 → 219, MI163 149 → 165, MI165 141 → 148, of 238. MI162 is the fullest so far.
+- *On the IIgs:* nothing new per tick. The same oscillators, OscConfig 2 for the one-shot, and the same envelopes.
+- **On the emulated DOC** (`just midisynth-stealcheck "160 162 163 165" "hybrid-real rom-quiet-layers"`, GSSquared). All play to the end. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-quiet-layers`: MI160 0/2/13/0 → 0/0/11/0; MI162 0/1/0/15 → 1/0/1/14 (one Kit B hit dropped by MIDI Synth); MI163 0/0/8/0 → 0/0/10/0; MI165 0/0/1/0 → 0/0/1/0.
+- **Not heard yet.** To listen for: Shakuhachi's chiff in MI165; BottleBlow in MI160, 162 and 163; Sax 1 in MI163, and whether BottleBlow and Sax 1 sitting to one side matters.
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

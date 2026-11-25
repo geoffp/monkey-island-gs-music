@@ -83,6 +83,27 @@ def whole_size(f_loop_low: float, n_harmonics: int) -> int:
     return n
 
 
+def loud_mask(tb: bytes, mask: int, key: int, hold: float, render_note, name: str = "", what: str = "",
+              log=print, against: int | None = None, keep: int = 0) -> int:
+    """`mask` without the partials more than QUIET_DB below its loudest, each rendered alone
+    through Munt (RMS of the held note): Pipe Org 2's wave 54 breath. `against`: a partial mask
+    to measure them against instead (15, the whole sound: Shakuhachi's breath is only 13 dB
+    under its PCM 49 chiff in the attack, but 30 dB under the sound). `keep`: partials never left
+    out (a one-shot, short, so quiet over a held note)."""
+    idx = [i for i in range(4) if (mask >> i) & 1]
+    if len(idx) < 2:
+        return mask
+    rms = lambda m: float(np.sqrt(np.mean(render_note(program=0, key=key, hold=hold,
+                                                      timbre=mt32rom.with_partials(tb, m)) ** 2)))
+    lv = {i: rms(1 << i) for i in idx}
+    top = (rms(against) if against is not None else max(lv.values())) or 1.0
+    dropped = [i for i in idx if lv[i] < top * 10 ** (-QUIET_DB / 20) and not (keep >> i) & 1]
+    if dropped:
+        log(f"    {name:<15} {what}: partial {', '.join(str(i + 1) for i in dropped)} left out "
+            f"({', '.join(f'{20 * math.log10(max(lv[i], 1e-12) / top):.0f} dB' for i in dropped)})")
+    return mask & ~sum(1 << i for i in dropped)
+
+
 def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np.ndarray, render_note,
              hold: float, top_key: int, log=print, whole: bool = False):
     """`s` (an msbank part's Melodic) with its loop from the ROM, or None when the part isn't
@@ -102,18 +123,10 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
     if not all(table[q.wave].loop for q in ps):
         return None
     if len(ps) > 1:                                     # which are audible, alone through Munt
-        lv = {q.index: float(np.sqrt(np.mean(render_note(program=0, key=m["key"], hold=hold,
-                                                          timbre=mt32rom.with_partials(tb, 1 << q.index)) ** 2)))
-              for q in ps}
-        top = max(lv.values()) or 1.0
-        loud = [q for q in ps if lv[q.index] >= top * 10 ** (-QUIET_DB / 20)]
-        dropped = [q for q in ps if q not in loud]
-        if len(loud) != 1:
+        loud = loud_mask(tb, mask, m["key"], hold, render_note, s.spec["name"], "rom loop", log)
+        ps = [q for q in ps if (loud >> q.index) & 1]
+        if len(ps) != 1:
             return None
-        if dropped:
-            log(f"    {s.spec['name']:<15} rom loop: partial {', '.join(str(q.index + 1) for q in dropped)} left out "
-                f"({', '.join(f'{20 * math.log10(max(lv[q.index], 1e-12) / top):.0f} dB' for q in dropped)})")
-        ps = loud
     q = ps[0]
     w = table[q.wave]
     r = la32pcm.partial_bytes(tb, q.index)

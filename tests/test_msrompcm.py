@@ -123,3 +123,17 @@ def test_a_whole_rom_loop_is_attack_and_loop_tuned_to_the_la32s_step():
     y = np.frombuffer(got.loop.data, np.uint8).astype(float) - 128
     want = msrompcm.exact_cycle(wave, 1, out=n)
     assert np.corrcoef(y, want)[0, 1] > 0.999                          # the ROM's whole loop, resampled
+
+
+def test_quiet_partials_are_measured_against_the_whole_sound_and_a_kept_one_shot_stays(monkeypatch):
+    import numpy as np
+    from migs import msrompcm
+    monkeypatch.setattr(msrompcm.mt32rom, "with_partials", lambda tb, m: m)
+    level = {1: 0.09, 2: 0.045, 4: 0.5, 8: 1.0, 15: 1.0}   # p1 a short one-shot, p2 a breath under it
+    rms = lambda m: level.get(m, sum(v for k, v in level.items() if k in (1, 2, 4, 8) and m & k))
+    rn = lambda program, key, hold, timbre: np.full(100, rms(timbre))
+    # against the generator's loudest (p1), the breath is only -6 dB: kept
+    assert msrompcm.loud_mask(b"", 0b0011, 60, 1.0, rn, log=lambda *_: None) == 0b0011
+    # against the whole sound it is -26 dB: left out; so is p1 (-21 dB) unless it is kept
+    assert msrompcm.loud_mask(b"", 0b0011, 60, 1.0, rn, log=lambda *_: None, against=15) == 0
+    assert msrompcm.loud_mask(b"", 0b0011, 60, 1.0, rn, log=lambda *_: None, against=15, keep=0b0001) == 0b0001
