@@ -711,7 +711,9 @@ Promoted 2026-11-24 from the trial profile `rom-whole-loops` (folder `Rom.WholeL
 - **A side effect in the thinner (MI150):** Trombone 2's generator 1 (the PCM 23 one-shot) took a tail, and the refit lowered its second level (73 → 64 after `real_levels`). Its notes now fall below msthin's −12 dB audibility gate sooner, so 72 % of them start with none of its own audible (27 % before) and it counts as a lead (`LEAD_ALONE` 0.5). The thinner keeps a lead's notes, and in MI150 drum hits give way instead: 104 notes dropped against 80 (drums 42 against 15). Elsewhere the thinning is nearly the same: MI152 drops 60 notes against 55, MI161, MI166 and MI167 one more each, the other eleven songs the same.
 - **Heard 2026-11-24** in GSSquared: "I think ROM.WHOLELOOPS sounds fantastic." Promoted the same day, including MI150's thinning change (Trombone 2 as a lead, more drum hits given way).
 
-## ROM one-shots under quiet layers (trial profile `rom-quiet-layers`, folder `Rom.QuietLayer`, 2026-11-24)
+## ROM one-shots under quiet layers (`rom_quiet_layers`: in `hybrid-real` since 2026-11-24)
+Promoted 2026-11-24 from the trial profile `rom-quiet-layers` (folder `Rom.QuietLayer`, gone now). The user, after hearing it and a brief on why the breath had to go: "I think this is good, let's accept the trial."
+
 The rest of R2 (plans/midisynth-rom-all.md). The wave 53 and 54 loops were measured first, each partial alone through Munt (dry, held 1 s) against its whole sound, RMS over 0.05–1 s:
 
 | sound | partial | key | level against the sound |
@@ -738,7 +740,7 @@ The rest of R2 (plans/midisynth-rom-all.md). The wave 53 and 54 loops were measu
 - **DOC RAM:** MI160 165 → 181 pages, MI162 187 → 219, MI163 149 → 165, MI165 141 → 148, of 238. MI162 is the fullest so far.
 - *On the IIgs:* nothing new per tick. The same oscillators, OscConfig 2 for the one-shot, and the same envelopes.
 - **On the emulated DOC** (`just midisynth-stealcheck "160 162 163 165" "hybrid-real rom-quiet-layers"`, GSSquared). All play to the end. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-quiet-layers`: MI160 0/2/13/0 → 0/0/11/0; MI162 0/1/0/15 → 1/0/1/14 (one Kit B hit dropped by MIDI Synth); MI163 0/0/8/0 → 0/0/10/0; MI165 0/0/1/0 → 0/0/1/0.
-- **Not heard yet.** To listen for: Shakuhachi's chiff in MI165; BottleBlow in MI160, 162 and 163; Sax 1 in MI163, and whether BottleBlow and Sax 1 sitting to one side matters.
+- **Heard 2026-11-24** in GSSquared and promoted, including BottleBlow's and Sax 1's pairs kept on one side. Untried alternative, if the breath is missed: the one-shot generator's silent oscillator B playing the breath loop (it would share the one-shot's envelope, and MIDI Synth may have no OscConfig for once-plus-loop).
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.

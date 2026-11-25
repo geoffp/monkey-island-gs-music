@@ -43,7 +43,8 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # and once, OscConfig 2, msrompcm.rom_oneshot: promoted 2026-11-24, "as good or better"), rom-whole-loops
 # (a generator that ends by itself fades to -40 dB within the other generator's life, msbank.rom_enveloped, and
 # wave 51 played whole, msrompcm.rom_loop `whole`: promoted 2026-11-24, "sounds fantastic"; rom-tails, the tails
-# alone, retired with it).
+# alone, retired with it), rom-quiet-layers (a PCM one-shot beside PCM partials 20 dB under the sound plays
+# whole without them, msbank.oneshot_part: promoted 2026-11-24, "I think this is good").
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -56,22 +57,8 @@ rom_loops = true
 rom_oneshots = true
 rom_tails = true
 rom_whole_loops = true
+rom_quiet_layers = true
 folder = "Hybrid.Real"
-
-[profiles.rom-quiet-layers]   # trial (2026-11-24, plans/midisynth-rom-all.md R2): hybrid-real, plus a generator of
-per_song = "hybrid"           # a PCM one-shot whose other PCM partials are all 20 dB or more below it plays as a lone
-rom_attacks = true            # one-shot (msbank.oneshot_part): MI165's Shakuhachi gen 1, PCM 49 without the wave 54
-rom_quiet_layers = true       # breath (32 dB below the whole sound), instead of a sampled attack and a one-cycle loop
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-folder = "Rom.QuietLayer"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
