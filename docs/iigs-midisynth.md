@@ -777,7 +777,9 @@ The last two checks of plans/midisynth-rom-all.md R0. They change no build.
 - **What a fix needs:** MIDI Synth tunes a wave, not a key, so following the ROM needs zones with their own tuning. That's R3's zones by key range (plans/midisynth-rom-all.md). It's clean only where the PCM partial has a generator to itself (the ROM one-shots and ROM loops); inside a sampled mix, a flat PCM partial sits against an in-tune synth partial.
 - **Not judged by ear.** Most of the worst cases are short attacks (Panpipes 124 ms at key 72, longer lower), where 10–30 c is hard to hear. The sustained ones are Marimba's wood (wave 51 whole) and Pipe Org 2's wave 50 at the bottom of their ranges.
 
-## Key zones with the ROM's level and pitch (trial profile `rom-key-zones`, folder `Rom.KeyZones`, 2026-11-25)
+## Key zones with the ROM's level and pitch (`rom_key_zones`: in `hybrid-real` since 2026-11-25)
+Promoted 2026-11-25 from the trial profile `rom-key-zones` (folder `Rom.KeyZones`, gone now). The user, listening in GSSquared: "It's clearly as good or better. The difference just isn't huge. I'd promote it."
+
 R3 of plans/midisynth-rom-all.md, with the pitch finding of "ROM checks" above folded in. Each melodic slot of `hybrid-real` becomes up to 8 key zones (`rom_key_zones`, `msbank.key_zones`). They're wavelists sharing the slot's waves, each with its own oscillator volumes and tunings:
 - **Level per key:** the TVA's key bias (`mt32tva.basic_amp`, 0.376 dB per amp unit, `mt32tva.AMP_DB`) against the slot key, set **per oscillator**:
   - an oscillator playing a ROM partial straight takes that partial's bias;
@@ -802,7 +804,7 @@ R3 of plans/midisynth-rom-all.md, with the pitch finding of "ROM checks" above f
 - **Thinning:** nearly unchanged; the quieter high keys let msthin end a few more silent tails. Notes dropped: MI152 60 → 46, MI153 9 → 8, MI154 11 → 9, MI158 6 → 5, the rest the same.
 - **On the emulated DOC** (`midisynth-stealcheck`, GSSquared, songs 150, 153, 160 and 167). All play to the end, with no notes dropped by MIDI Synth. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-key-zones`: MI150 0/0/12/0 → 0/0/7/0; MI153 0/0/2/0 → 0/0/3/0; MI160 0/0/11/0 → 0/1/11/0; MI167 0/0/4/0 → 0/0/3/0. MI160's `hybrid-real` figures are from the 2026-11-24 run of `rom-quiet-layers`, which equals today's `hybrid-real`: today's run of it hit GSSquared's `state_get` timeout partway.
 - *On the IIgs:* nothing new per tick. At each note-on MIDI Synth scans a generator's wavelists for the first TopKey above the key, now up to 8 compares instead of 1. That's unmeasured, and small next to the note-on's oscillator writes.
-- **Not heard yet.** Listen to the low end of Panpipes and the top of Marimba in MI160, Xylophone in MI160 and MI162, Trombone 2's low notes in MI150, and Pipe Org 2 across MI153.
+- **Heard 2026-11-25** in GSSquared: as good or better, a small difference (expected: most notes move under 1.5 dB and a few cents; the big moves are on a few extreme notes).
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.

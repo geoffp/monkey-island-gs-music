@@ -44,7 +44,9 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # (a generator that ends by itself fades to -40 dB within the other generator's life, msbank.rom_enveloped, and
 # wave 51 played whole, msrompcm.rom_loop `whole`: promoted 2026-11-24, "sounds fantastic"; rom-tails, the tails
 # alone, retired with it), rom-quiet-layers (a PCM one-shot beside PCM partials 20 dB under the sound plays
-# whole without them, msbank.oneshot_part: promoted 2026-11-24, "I think this is good").
+# whole without them, msbank.oneshot_part: promoted 2026-11-24, "I think this is good"), rom-key-zones (up to 8
+# key zones a slot with the ROM's level and pitch per key, msbank.key_zones: promoted 2026-11-25, "clearly as good
+# or better").
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -58,23 +60,8 @@ rom_oneshots = true
 rom_tails = true
 rom_whole_loops = true
 rom_quiet_layers = true
+rom_key_zones = true
 folder = "Hybrid.Real"
-
-[profiles.rom-key-zones]      # trial (2026-11-25, plans/midisynth-rom-all.md R3): hybrid-real in key zones (up to 8
-per_song = "hybrid"           # a slot, sharing its waves), each with the ROM's level by key (the TVA's key bias) and,
-rom_attacks = true            # where an oscillator plays a PCM partial straight from the ROM, the LA32's pitch by key
-rom_key_zones = true          # (its step truncation and keyfollow): msbank.key_zones
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-folder = "Rom.KeyZones"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
