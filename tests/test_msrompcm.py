@@ -109,9 +109,10 @@ def test_a_whole_rom_loop_is_attack_and_loop_tuned_to_the_la32s_step():
                 Wave("loop", bytes([100, 156]) * 128), 26000.0, 1.0, b"", 1.0, 100.0)
     m = {"key": 60, "low_key": 48}
     step = 180 / 256
-    got = msrompcm._whole_loop(m, s, SimpleNamespace(wave=50), SimpleNamespace(length=2048), wave, step,
+    got = msrompcm._whole_loop(m, s, SimpleNamespace(wave=50, index=2), SimpleNamespace(length=2048), wave, step,
                                261.6, 64, 114, 0.97, log=lambda *a: None)
     assert got.attack is got.loop and got.loop.name == "loop"          # one wave: A once, then B, seamless
+    assert got.rom_partials == (2, 2)                                  # both oscillators play partial 3 from the ROM
     n = len(got.loop.data)
     f_loop = step * SR / 2048
     assert n == msrompcm.whole_size(f_loop / 2, 1023) and min(got.loop.data) >= 1

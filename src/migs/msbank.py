@@ -86,6 +86,7 @@ def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str) -> dict:
         ks = sorted(keys)
         base.update(slot=slot, program=p, covers=[p], key=min(MAX_SAMPLED_KEY, int(statistics.median_low(keys))),
                     score_keys=sorted({ks[len(ks) // 4], ks[3 * len(ks) // 4]}), low_key=ks[0],
+                    key_counts=dict(collections.Counter(ks)),
                     name=mt32.MT32_PRESET_NAMES[p] if p < 128 else base.get("name", f"timbre {p}"))
         melodic.append(base)
     drums = []
@@ -473,25 +474,172 @@ def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, ho
     return pairs if b < a else single
 
 
-def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: float, silence: tuple) -> Instrument:
+ZONE_DB = 1.0       # key_zones: a zone holds keys whose ROM level stays within this of its first key's (per generator)
+ZONE_CENTS = 3.0    # ... and whose ROM pitch error stays within this (per oscillator playing a ROM partial)
+
+
+@dataclass
+class KeyZone:
+    """One key zone of a slot (key_zones): the keys below `top`; each generator's oscillators'
+    levels (A, B: dB against the slot key) and tuning corrections (cents; None: none)."""
+    top: int
+    levels: list[tuple[float, float]]
+    cents: list[tuple[float | None, float | None]]
+
+
+def key_zones(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, log=print) -> list[KeyZone]:
+    """Key zones for slot `m` (`rom_key_zones`, plans/midisynth-rom-all.md R3), from the keys
+    the song plays (`key_counts`):
+    - level: the TVA's key bias (mt32tva.basic_amp, 0.376 dB a unit) at each key against the
+      slot key, per oscillator: one that plays a ROM partial straight takes that partial's, the
+      other oscillator of a ROM attack (OscConfig 1: the synth loop) the generator's other
+      partials', and a sampled oscillator the mean of the generator's partials;
+    - pitch: for an oscillator that plays a PCM partial straight from the ROM
+      (Melodic.rom_partials), the LA32's own pitch at each key against MIDI Synth's equal-
+      tempered transposition from the slot key: the step's 8-bit truncation and keyfollow
+      (la32pcm.step, mt32tvp.base_pitch; docs/iigs-midisynth.md "ROM pitch per key").
+    Each zone plays its keys' note-weighted mean. The zones: the fewest that leave every key
+    within ZONE_DB and ZONE_CENTS of its zone's; if midisynth.WAVELISTS aren't enough, that
+    many with the least note-weighted squared miss (in tolerances): both by dynamic programming."""
+    from . import la32pcm, mt32tvp
+    from .midisynth import WAVELISTS
+    key = m["key"]
+    counts = m.get("key_counts") or {key: 1}
+    tb = ctrl.timbre_bytes(m["program"])
+    t, table = mt32rom.Timbre.unpack(tb), ctrl.pcm_table()
+    qs = {q.index: q for q in t.partials}
+
+    def amp(i: int, k: int) -> int:
+        return mt32tva.basic_amp(mt32tva.Tva.unpack(la32pcm.partial_bytes(tb, i)), k, 100)
+
+    def rom_cents(i: int, k: int) -> float:
+        r = la32pcm.partial_bytes(tb, i)
+        return 1200 * math.log2(int(la32pcm.step(mt32tvp.base_pitch(mt32tvp.TvpParams.unpack(r), k,
+                                                                     table[qs[i].wave].pitch))))
+
+    def osc_partials(p: Part, o: int) -> list[int]:
+        mine = [i for i in range(4) if (p.mask >> i) & 1]
+        if p.s.rom_partials[o] is not None:
+            return [p.s.rom_partials[o]]
+        if p.s.rom_partials[1 - o] is not None and p.osc == msrompcm.OSC_BOTH:
+            return [i for i in mine if i != p.s.rom_partials[1 - o]] or mine
+        return mine
+
+    def level(p: Part, k: int) -> tuple[float, float]:
+        return tuple(float(np.mean([mt32tva.AMP_DB * (amp(i, k) - amp(i, key)) for i in osc_partials(p, o)]))
+                     for o in (0, 1))
+
+    def corr(i: int | None, k: int) -> float | None:
+        return None if i is None else rom_cents(i, k) - rom_cents(i, key) - (k - key) * 100
+
+    def metrics(k: int) -> tuple[list[float], list[tuple]]:
+        return [level(p, k) for p in parts], [tuple(corr(i, k) for i in p.s.rom_partials) for p in parts]
+
+    keys = sorted(counts)
+    got = {k: metrics(k) for k in keys}
+    flat = lambda k: [*(v for lv in got[k][0] for v in lv), *(c for cs in got[k][1] for c in cs if c is not None)]
+    tols = np.array([ZONE_DB] * (2 * len(parts)) + [ZONE_CENTS] * (len(flat(keys[0])) - 2 * len(parts)))
+    x = np.array([flat(k) for k in keys]) / tols                  # in tolerances
+    w = np.array([counts[k] for k in keys], dtype=float)
+    n = len(keys)
+    # each run of keys i..j as one zone: its note-weighted mean, and the worst / weighted squared miss
+    worst, cost = np.zeros((n, n)), np.zeros((n, n))
+    for i in range(n):
+        for j in range(i, n):
+            mu = w[i:j + 1] @ x[i:j + 1] / w[i:j + 1].sum()
+            d = x[i:j + 1] - mu
+            worst[i, j] = float(np.abs(d).max()) if d.size else 0.0
+            cost[i, j] = float(w[i:j + 1] @ (d ** 2).sum(axis=1))
+    # the fewest zones with every key within its tolerances; else WAVELISTS zones, least cost
+    INF = float("inf")
+    best = [[(INF, None)] * (n + 1) for _ in range(WAVELISTS + 1)]   # best[z][j]: keys[:j] in z zones
+    best[0][0] = (0.0, None)
+    fits = False
+    for z in range(1, WAVELISTS + 1):
+        for j in range(1, n + 1):
+            best[z][j] = min(((best[z - 1][i][0] + (0.0 if worst[i, j - 1] <= 1 + 1e-9 else INF), i)
+                              for i in range(j) if best[z - 1][i][0] < INF), default=(INF, None))
+        if best[z][n][0] < INF:
+            fits, nz = True, z
+            break
+    if not fits:
+        for z in range(1, WAVELISTS + 1):
+            for j in range(1, n + 1):
+                best[z][j] = min(((best[z - 1][i][0] + cost[i, j - 1], i) for i in range(j)
+                                  if best[z - 1][i][0] < INF), default=(INF, None))
+        nz = WAVELISTS if n >= WAVELISTS else n
+    cuts, j = [], n
+    for z in range(nz, 0, -1):
+        i = best[z][j][1]
+        cuts.append((i, j))
+        j = i
+    groups = [keys[i:j] for i, j in reversed(cuts)]
+    zones = []
+    for gi, g in enumerate(groups):
+        wg = np.array([counts[k] for k in g], dtype=float)
+        mean = lambda xs: float(np.dot(wg, xs) / wg.sum())
+        levels = [tuple(mean([got[k][0][j][o] for k in g]) for o in (0, 1)) for j in range(len(parts))]
+        cents = [tuple(None if got[g[0]][1][j][o] is None else mean([got[k][1][j][o] for k in g]) for o in (0, 1))
+                 for j in range(len(parts))]
+        zones.append(KeyZone(groups[gi + 1][0] if gi + 1 < len(groups) else 128, levels, cents))
+    zones[-1].top = 127 if zones[-1].top == 128 else zones[-1].top
+    # what's left: each key's level and pitch against its zone's (the worst, over the song's keys)
+    zflat = lambda z: [*(v for lv in z.levels for v in lv), *(c for cs in z.cents for c in cs if c is not None)]
+    nl = 2 * len(parts)
+    off = [(abs(a - b), i < nl) for gi, g in enumerate(groups) for k in g
+           for i, (a, b) in enumerate(zip(flat(k), zflat(zones[gi])))]
+    worst_db = max((d for d, lv in off if lv), default=0.0)
+    worst_c = max((d for d, lv in off if not lv), default=0.0)
+    log(f"    {m.get('name', ''):<12} key zones: {zones_text(zones)}; left within {worst_db:.1f} dB, {worst_c:.1f} c"
+        + ("" if fits else f" (more than {WAVELISTS} zones needed: least note-weighted miss)"))
+    return zones
+
+
+def zones_text(zones: list[KeyZone]) -> str:
+    lo, out = 0, []
+    for z in zones:
+        hi = z.top - 1 if z.top < 127 else 127
+        cs = [f"{c:+.1f}" for cc in z.cents for c in cc if c is not None]
+        lv = [f"{a:+.1f}" if abs(a - b) < 0.05 else f"{a:+.1f},{b:+.1f}" for a, b in z.levels]
+        out.append(f"{lo}-{hi} {'/'.join(lv)} dB" + (f" {'/'.join(cs)} c" if cs else ""))
+        lo = z.top
+    return "; ".join(out)
+
+
+def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: float, silence: tuple,
+               zones: list[KeyZone] | None = None) -> Instrument:
+    """The slot's InstrumentRec: a generator per part. `zones` (key_zones): one wavelist per
+    zone, sharing the waves, each with its generators' volumes and its ROM oscillators'
+    tunings moved by the zone's levels and cents (the instrument scaled down if a volume would
+    pass 127; real_levels renormalises every zone anyway)."""
+    zones = zones or [KeyZone(127, [(0.0, 0.0)] * len(parts), [(None, None)] * len(parts))]
+    vols = [[[_volume(p.s.loudness, loudest) * 10 ** (z.levels[j][o] / 20) for o in (0, 1)] for z in zones]
+            for j, p in enumerate(parts)]
+    over = max(v for g in vols for z in g for v in z) / 127
     gens = []
-    for p in parts:
+    for j, p in enumerate(parts):
         s = p.s
-        vol = _volume(s.loudness, loudest)
-        ta = dt.encode(dt.tuning_for(s.rate, s.spec["key"], s.attack.size_code))
+        ta = dt.tuning_for(s.rate, s.spec["key"], s.attack.size_code)
         # the loop's `loop_cycles` nominal cycles in its bytes, at any size (widened)
-        tl = dt.encode(dt.tuning_for(440 * len(s.loop.data) / s.loop_cycles, 69, s.loop.size_code))
-        b = silence if p.osc == OSC_ONESHOT else (pages[s.loop.name], s.loop.size_code, vol, *tl)
-        gens.append((s.env, [wavelist(127, p.osc, (pages[s.attack.name], s.attack.size_code, vol, *ta), b)]))
+        tl = dt.tuning_for(440 * len(s.loop.data) / s.loop_cycles, 69, s.loop.size_code)
+        wls = []
+        for zi, z in enumerate(zones):
+            va, vb = (max(1, min(127, round(v / max(over, 1.0)))) if v > 0 else 0 for v in vols[j][zi])
+            ca, cb = z.cents[j]
+            a = (pages[s.attack.name], s.attack.size_code, va, *dt.encode(ta + (ca or 0.0) / 1200))
+            b = silence if p.osc == OSC_ONESHOT else (pages[s.loop.name], s.loop.size_code, vb,
+                                                      *dt.encode(tl + (cb or 0.0) / 1200))
+            wls.append(wavelist(z.top, p.osc, a, b))
+        gens.append((s.env, wls))
     if len(gens) == 1:
-        gens.append((GEN2_OFF, [wavelist(127, OSC_FREE, silence, silence)]))
+        gens.append((GEN2_OFF, [wavelist(z.top, OSC_FREE, silence, silence) for z in zones]))
     return Instrument.build(name, gens[0], gens[1])
 
 
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
           rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False,
           rom_loops=None, rom_attacks: bool = False, rom_oneshots: bool = False, whole_loops: bool = False,
-          tails: bool = False, quiet_layers: bool = False):
+          tails: bool = False, quiet_layers: bool = False, zoned: bool = False):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
@@ -504,7 +652,8 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     one-shot parts played whole (msrompcm.rom_oneshot; needs rom_pcm). `whole_loops`: looped PCM
     parts with no exact short period play the whole ROM loop (msrompcm.rom_loop; needs rom_loops). `tails`: longer tails
     for a generator that ends while another sustains (rom_enveloped; needs rom_pcm). `quiet_layers`:
-    a PCM one-shot with only quiet PCM partials beside it plays as a lone one-shot (oneshot_part)."""
+    a PCM one-shot with only quiet PCM partials beside it plays as a lone one-shot (oneshot_part).
+    `zoned`: each melodic slot in key zones with the ROM's level and pitch per key (key_zones)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
@@ -553,7 +702,8 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
         if m["slot"] in det:
             insts[m["slot"]] = det[m["slot"]].instrument(pages, loudest, silence)
             continue
-        insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence)
+        zones = key_zones(m, melodic[m["slot"]], ctrl, log) if zoned and m["program"] < 128 else None
+        insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence, zones)
         log(f"    slot {m['slot']:2d} {m['name']:<12} key {m['key']}: "
             + ", ".join(f"gen {i + 1} partials {p.mask:04b} ({p.s.loudness:.3f})" for i, p in enumerate(melodic[m["slot"]])))
     for slot, layout in kits.items():
@@ -678,6 +828,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rom-tails", action="store_true",
                     help="with --rom-envelope: a generator that ends while another sustains fades to -40 dB of its "
                          "peak, not -20 (msbank.rom_enveloped)")
+    ap.add_argument("--rom-key-zones", action="store_true",
+                    help="each melodic slot in key zones carrying the ROM's level (TVA key bias) and pitch (LA32 step) "
+                         "per key (msbank.key_zones)")
     ap.add_argument("--rom-quiet-layers", action="store_true",
                     help="with --rom-oneshots: a PCM one-shot whose other PCM partials are all quiet plays as a lone "
                          "one-shot (msbank.oneshot_part)")
@@ -717,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
             detuned=args.detuned, dry=args.dry,
             rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None,
             rom_attacks=args.rom_attacks, rom_oneshots=args.rom_oneshots, whole_loops=args.rom_whole_loops,
-            tails=args.rom_tails, quiet_layers=args.rom_quiet_layers)
+            tails=args.rom_tails, quiet_layers=args.rom_quiet_layers, zoned=args.rom_key_zones)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:

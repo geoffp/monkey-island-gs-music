@@ -103,6 +103,7 @@ class Melodic:
     env: bytes                  # fitted EnvelopeRec
     loudness: float             # peak RMS of the render
     period: float               # MT-32 period at the loop (samples at SR)
+    rom_partials: tuple = (None, None)   # the partial index osc A / B plays straight from the PCM ROM (msrompcm), else None
 
 
 @dataclass

@@ -189,3 +189,49 @@ def test_a_wave_used_as_attack_and_loop_is_placed_once():
     assert mb.unique([w, Wave("a", b"\x80" * 256), w]) == [w, Wave("a", b"\x80" * 256)]
     with pytest.raises(ValueError):
         mb.unique([w, Wave("l", b"\x81" * 256)])
+
+
+def _biased_timbre(point, level):
+    p = bytearray(partial())
+    p[43], p[44] = point, level                       # TVA bias point 1 and its level
+    return common(s12=0, s34=0, mute=0b0001) + bytes(p) + partial() * 3
+
+
+def test_key_zones_follow_the_tva_key_bias_and_take_their_keys_note_weighted_level():
+    from types import SimpleNamespace
+    from migs import la32pcm, mt32tva
+    tb = _biased_timbre(64 + 40, 2)                   # attenuate keys above the bias point (key 73)
+    tva = mt32tva.Tva.unpack(la32pcm.partial_bytes(tb, 0))
+    assert (tva.bias_point1, tva.bias_level1) == (104, 2)
+    ctrl = SimpleNamespace(timbre_bytes=lambda p: tb, pcm_table=lambda: [])
+    m = {"key": 60, "program": 0, "key_counts": {k: 1 for k in range(48, 97, 2)}}
+    s = SimpleNamespace(rom_partials=(None, None))         # a sampled part: both oscillators the partial's level
+    zones = mb.key_zones(m, [mb.Part(0b0001, s)], ctrl, log=lambda *_: None)
+    db = lambda k: mt32tva.AMP_DB * (mt32tva.basic_amp(tva, k, 100) - mt32tva.basic_amp(tva, 60, 100))
+    assert 1 < len(zones) <= 8 and zones[-1].top == 127
+    lo = 0
+    for z in zones:
+        keys = [k for k in m["key_counts"] if lo <= k < z.top]
+        assert z.levels[0] == pytest.approx((sum(db(k) for k in keys) / len(keys),) * 2)
+        assert z.cents == [(None, None)]              # no ROM oscillator: no tuning
+        lo = z.top
+    assert zones[0].levels[0][0] > zones[-1].levels[0][0] + 3
+
+
+def test_a_zoned_instrument_shares_its_waves_and_moves_each_zones_volume_and_rom_tuning():
+    from types import SimpleNamespace
+    from migs import midisynth_tuning as dt
+    from migs.docram import Wave
+    s = SimpleNamespace(loudness=1.0, rate=26000.0, spec={"key": 60}, attack=Wave("a", bytes(4096)),
+                        loop=Wave("l", bytes(256)), loop_cycles=1.0, env=bytes(16), rom_partials=(0, None))
+    zones = [mb.KeyZone(60, [(0.0, 0.0)], [(10.0, None)]), mb.KeyZone(127, [(-6.0, -12.0)], [(-20.0, None)])]
+    inst = mb.instrument("x", [mb.Part(0b0001, s, mb.msrompcm.OSC_BOTH)], {"a": 1, "l": 17}, 1.0, (0, 0, 0, 4, 0, 0), zones)
+    w = inst.gen1_wavelists()
+    assert [x.top_key for x in w[:2]] == [60, 127] and w[2].top_key == 0
+    assert (w[0].addr_a, w[0].addr_b) == (w[1].addr_a, w[1].addr_b) == (1, 17)
+    assert w[0].vol_a == w[0].vol_b == 127 and w[1].vol_a == round(127 * 10 ** (-6 / 20))
+    assert w[1].vol_b == round(127 * 10 ** (-12 / 20))                # B (the synth loop) at its own level
+    tune = lambda i: dt.decode(*inst.raw[16 + i * 16 + 7:16 + i * 16 + 10])
+    base = dt.tuning_for(26000.0, 60, 4)
+    assert 1200 * (tune(0) - base) == pytest.approx(10.0, abs=0.8)   # A moved, within MIDI Synth's fine step
+    assert 1200 * (tune(1) - base) == pytest.approx(-20.0, abs=0.8)

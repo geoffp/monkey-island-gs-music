@@ -777,6 +777,32 @@ The last two checks of plans/midisynth-rom-all.md R0. They change no build.
 - **What a fix needs:** MIDI Synth tunes a wave, not a key, so following the ROM needs zones with their own tuning. That's R3's zones by key range (plans/midisynth-rom-all.md). It's clean only where the PCM partial has a generator to itself (the ROM one-shots and ROM loops); inside a sampled mix, a flat PCM partial sits against an in-tune synth partial.
 - **Not judged by ear.** Most of the worst cases are short attacks (Panpipes 124 ms at key 72, longer lower), where 10–30 c is hard to hear. The sustained ones are Marimba's wood (wave 51 whole) and Pipe Org 2's wave 50 at the bottom of their ranges.
 
+## Key zones with the ROM's level and pitch (trial profile `rom-key-zones`, folder `Rom.KeyZones`, 2026-11-25)
+R3 of plans/midisynth-rom-all.md, with the pitch finding of "ROM checks" above folded in. Each melodic slot of `hybrid-real` becomes up to 8 key zones (`rom_key_zones`, `msbank.key_zones`). They're wavelists sharing the slot's waves, each with its own oscillator volumes and tunings:
+- **Level per key:** the TVA's key bias (`mt32tva.basic_amp`, 0.376 dB per amp unit, `mt32tva.AMP_DB`) against the slot key, set **per oscillator**:
+  - an oscillator playing a ROM partial straight takes that partial's bias;
+  - the synth loop beside a ROM attack (OscConfig 1) takes the generator's other partials' bias;
+  - a sampled oscillator takes the mean of its generator's partials.
+
+  The per-oscillator rule matters because the parts differ. Panpipes' PCM 28 attack is 21.4 dB down at keys up to 39 (MI160), but its square partial only 7.1.
+- **Pitch per key:** only for an oscillator that plays a PCM partial straight from the ROM (`Melodic.rom_partials`: the ROM one-shots, ROM attacks, ROM loops and the whole wave 51). It's the LA32's own pitch at each key (`la32pcm.step` of `mt32tvp.base_pitch`: the 8-bit truncation and the keyfollow) against MIDI Synth's equal-tempered transposition from the slot key, added to the oscillator's tuning (MIDI Synth's fine step is 1.56 c). A sampled mix gets no correction. Its PCM partial is mixed with synth partials that LA32 tunes exactly.
+- **Zones:** every key the song plays in that slot is weighted by its notes, and each zone plays the note-weighted mean of its keys. Dynamic programming chooses the fewest zones that leave every key within `ZONE_DB` (1 dB) and `ZONE_CENTS` (3 c). Where 8 aren't enough, it chooses the 8 with the least note-weighted squared miss.
+- **What's left:** the build log gives each slot's worst key. All slots but these end within 1 dB and 3 c of every key, the ROM's pitch to within MIDI Synth's fine step on top. These needed more than 8 zones:
+  - Xylophone, MI160: 15.7 c; it was 28.4 c with no zones;
+  - Marimba, MI160: 3.6 dB, 12.1 c, over keys 48–89 with three ROM oscillators;
+  - Trombone 2, MI150: 6.3 c;
+  - Elec Org 2: 4.0 and 5.4 c in two songs;
+  - Marimba in two other songs: 4.8 c, one of them 1.8 dB.
+- **Largest moves** (MI160):
+  - Panpipes at keys up to 39: −21.4 dB (attack) and −7.1 dB (square), −56.5 c.
+  - Marimba at keys 88 and up: −31.6 dB (gen 1's PCM 32 attack) and −18.8 dB (its wood).
+  - Xylophone at key 89 and up: +22 c.
+  - Elsewhere: Elec Org 2 is up to +3.4 dB at its lowest keys and −2.9 dB at its highest; Pipe Org 2 (MI153) is −3.4 dB and −27 c at the bottom.
+- **DOC RAM:** unchanged in every song, because the zones share the waves. The bank file is the same size: an InstrumentRec always holds 8 wavelists per generator.
+- **Thinning:** nearly unchanged; the quieter high keys let msthin end a few more silent tails. Notes dropped: MI152 60 → 46, MI153 9 → 8, MI154 11 → 9, MI158 6 → 5, the rest the same.
+- *On the IIgs:* nothing new per tick. At each note-on MIDI Synth scans a generator's wavelists for the first TopKey above the key, now up to 8 compares instead of 1. That's unmeasured, and small next to the note-on's oscillator writes.
+- **Not heard yet.** Listen to the low end of Panpipes and the top of Marimba in MI160, Xylophone in MI160 and MI162, Trombone 2's low notes in MI150, and Pipe Org 2 across MI153.
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

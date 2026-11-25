@@ -69,6 +69,9 @@ class Tva:
         return cls(r[41], r[42], r[43], r[44], r[45], r[46], r[47], r[48], tuple(r[49:54]), tuple(r[54:58]), r[24])
 
 
+AMP_DB = 20 * math.log10(2) / 16      # dB per amp unit: 16 units an octave (module notes)
+
+
 def ramp_step(increment: int) -> int:
     """LA32Ramp::startRamp: the per-sample step (in 2^-18 amp units) of a 7-bit increment."""
     if increment == 0:

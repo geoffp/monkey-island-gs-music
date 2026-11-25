@@ -159,7 +159,8 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
         f"(self-match {corr:.3f}; {k_nom} at the nominal pitch), {f_true:.2f} Hz at key {m['key']} ({1200 * math.log2(f_true / f_nom):+.1f} c), "
         f"{min(LOOP_BYTES // 2 - 1, harmonics)} harmonics (to key {top_key}); "
         f"was {s.loop_cycles:.4f} cycles, now {cycles:.4f} ({1200 * math.log2(s.loop_cycles / cycles):+.1f} c)")
-    return replace(s, loop=Wave(s.loop.name, to_doc(data / peak, 1.0)), loop_cycles=cycles)
+    return replace(s, loop=Wave(s.loop.name, to_doc(data / peak, 1.0)), loop_cycles=cycles,
+                   rom_partials=(s.rom_partials[0], q.index))
 
 
 def _whole_loop(m: dict, s, q, w, wave: np.ndarray, step: float, f_nom: float, top_key: int, k_nom: int,
@@ -184,7 +185,7 @@ def _whole_loop(m: dict, s, q, w, wave: np.ndarray, step: float, f_nom: float, t
         f"best self-match {corr:.3f} near {k_nom}), {f_loop:.3f} loops/s at key {m['key']} "
         f"({1200 * math.log2(f_loop * k_nom / f_nom):+.1f} c at {k_nom} periods), {n} B, {harmonics} harmonics "
         f"(to key {top_key}), {step_low:.2f} B/sample at key {low_key}; attack dropped ({len(s.attack.data)} B)")
-    return replace(s, attack=loop, loop=loop, rate=n * f_loop, loop_cycles=cycles)
+    return replace(s, attack=loop, loop=loop, rate=n * f_loop, loop_cycles=cycles, rom_partials=(q.index, q.index))
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +291,7 @@ def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, rende
         f"{q.index + 1}'s envelope ({100 * lost:.0f} % of its energy missing: {MAX_BOOST:g}x boost cap, "
         f"{HEADROOM:g}x loop-peak limit), envelope attack {'instant' if instant else f'rate {env[1]}'}")
     return replace(s, attack=Wave(s.attack.name, a_bytes), loop=Wave(s.loop.name, to_doc(b_data, peak)),
-                   rate=rate, env=env)
+                   rate=rate, env=env, rom_partials=(p.index, None))
 
 
 def oneshot_wave(x: np.ndarray, e: np.ndarray, limit: float, f0: float, key: int) -> tuple[np.ndarray, float, int, bool, float]:
@@ -360,4 +361,4 @@ def rom_oneshot(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, rend
     log(f"    {s.spec['name']:<15} rom one-shot: PCM {p.wave + 1} (partial {p.index + 1}) {n / SR * 1000:.0f} ms "
         f"to -{TRIM_DB:.0f} dB, {size} B at {rate:.0f} Hz{' (cut)' if cut else ''}, flattened by its own envelope "
         f"({100 * lost:.0f} % of its energy missing), envelope attack {'instant' if instant else f'rate {env[1]}'}")
-    return replace(s, attack=Wave(s.attack.name, a_bytes), rate=rate, env=env)
+    return replace(s, attack=Wave(s.attack.name, a_bytes), rate=rate, env=env, rom_partials=(p.index, None))
