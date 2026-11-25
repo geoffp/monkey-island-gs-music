@@ -742,6 +742,41 @@ The rest of R2 (plans/midisynth-rom-all.md). The wave 53 and 54 loops were measu
 - **On the emulated DOC** (`just midisynth-stealcheck "160 162 163 165" "hybrid-real rom-quiet-layers"`, GSSquared). All play to the end. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-quiet-layers`: MI160 0/2/13/0 → 0/0/11/0; MI162 0/1/0/15 → 1/0/1/14 (one Kit B hit dropped by MIDI Synth); MI163 0/0/8/0 → 0/0/10/0; MI165 0/0/1/0 → 0/0/1/0.
 - **Heard 2026-11-24** in GSSquared and promoted, including BottleBlow's and Sax 1's pairs kept on one side. Untried alternative, if the breath is missed: the one-shot generator's silent oscillator B playing the breath loop (it would share the one-shot's envelope, and MIDI Synth may have no OscConfig for once-plus-loop).
 
+## ROM checks: one-shot ends and pitch per key (R0, 2026-11-24)
+The last two checks of plans/midisynth-rom-all.md R0. They change no build.
+
+**One-shot ends** (`tools/rom_oneshot_ends.py`). This covers every PCM one-shot partial of MI1's melodic slots, 39 cases at the slot's sampled key. Munt's render of the partial alone, trimmed by `msrompcm.trimmed_length` (−40 dB, 160-sample windows), was compared with `la32pcm`'s emulation of the same partial trimmed the same way.
+- They agree to the sample in every case.
+- Every trimmed end falls before the ROM wave's end at the TVP's step, and before the TVA's end. Examples: Xylophone at key 76, wave end 11,781 samples, last sound 10,125, trimmed at 7,840; Trombone 1 p3 at key 53, 23,831 / 15,104 / 12,480.
+- So a stored attack never runs past where the MT-32 stops. What it leaves out is under −40 dB.
+
+**ROM pitch per key** (`tools/rom_pitch_table.py`). The source is the LA32 step (`la32pcm.step` of `mt32tvp.base_pitch`, no pitch envelope), compared at every key each slot plays in MI1 (from the notes), against MIDI Synth's equal-tempered transposition of a wave sampled at the slot key.
+- **The cause:** the LA32 truncates its step to 8 fraction bits (docs/mt32-rom.md). A slow step plays flat, by up to 45 c at the lowest keys. So a PCM partial's pitch doesn't move exactly a semitone per key, even at keyfollow 16.
+- **The size:** MIDI Synth's own fine step (1.56 c, up to ±0.78 c per wave) is on top of these figures. Errors in cents, DOC against MT-32, weighted by notes:
+
+  | sound | partial | songs | notes | median | p90 | worst |
+  |---|---|---|---|---|---|---|
+  | Xylophone | p1, PCM 34 | MI160, 162 | 494 | 8.4 | 15.4 | +28.4 (key 62) |
+  | Trombone 2 | p1, PCM 23 | MI150, 151 | 243 | 7.8 | 21.5 | +30.9 (key 54) |
+  | Fretless 2 | p1, PCM 36 | MI162 | 106 | 7.4 | 10.4 | −15.6 (key 39) |
+  | Fantasy | p3, PCM 51 | MI160 | 42 | 5.9 | 7.4 | −16.2 (key 74) |
+  | Shakuhachi | p1, PCM 49 | MI165 | 138 | 5.6 | 5.7 | +5.7 (key 72) |
+  | Pipe Org 2 | p2, PCM 50 | MI153 | 195 | 5.3 | 12.9 | +26.9 (key 36) |
+  | Trombone 1 | p3, PCM 23 | MI163, 165, 167, 168 | 109 | 3.3 | 12.0 | +23.0 (key 54) |
+  | Panpipes | p1, PCM 28 | MI151, 152, 154, 160 | 402 | 2.6 | 5.1 | +56.5 (key 38) |
+  | Marimba | p3, PCM 51 | 8 songs | 1349 | 2.4 | 10.5 | +28.0 (key 36) |
+  | BottleBlow | p1, PCM 29 | MI160, 162, 163 | 252 | 2.0 | 6.6 | +11.5 (key 55) |
+  | Elec Org 2 | p1, PCM 22 | 10 songs | 2623 | 1.9 | 6.7 | +23.3 (key 38) |
+  | Marimba | p1, PCM 32 | 8 songs | 1349 | 1.9 | 5.8 | +14.8 (key 45) |
+  | Vibe 1 | p3, PCM 33 | MI161, 162 | 234 | 1.7 | 6.1 | −9.5 (key 80) |
+  | Fr Horn 1 | p3, PCM 23 | MI167, 168 | 198 | 1.3 | 13.0 | −20.7 (key 76) |
+  | Violin 2 | p1, PCM 46 | MI161 | 54 | 1.3 | 4.0 | +10.4 (key 66) |
+
+  Sax 1, Vibe 1 p1 and Taiko (one key) are within 5 c.
+- **Keyfollow under 16:** the wave 54 breaths (keyfollow 4–13; left out of their generators or sampled into a mix) and Ice Rain p3 (PCM 106, keyfollow 5, MI162, 14 notes, 2.2–4.5 semitones) barely follow the key. Inside a sampled mix that can't be fixed at all.
+- **What a fix needs:** MIDI Synth tunes a wave, not a key, so following the ROM needs zones with their own tuning. That's R3's zones by key range (plans/midisynth-rom-all.md). It's clean only where the PCM partial has a generator to itself (the ROM one-shots and ROM loops); inside a sampled mix, a flat PCM partial sits against an in-tune synth partial.
+- **Not judged by ear.** Most of the worst cases are short attacks (Panpipes 124 ms at key 72, longer lower), where 10–30 c is hard to hear. The sustained ones are Marimba's wood (wave 51 whole) and Pipe Org 2's wave 50 at the bottom of their ranges.
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.
