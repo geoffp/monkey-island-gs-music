@@ -40,7 +40,10 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # Earlier: hybrid-leads (thin_leads, promoted 2026-11-22), hybrid-loops (saw loops at half their nominal pitch and low
 # loops widened: promoted 2026-11-23, "waaaaay better"), hybrid-pads (msthin's pads_give_way: promoted 2026-11-23,
 # "sounds great!"), rom-oneshots (each generator that plays one PCM one-shot alone plays Munt's render of it whole
-# and once, OscConfig 2, msrompcm.rom_oneshot: promoted 2026-11-24, "as good or better").
+# and once, OscConfig 2, msrompcm.rom_oneshot: promoted 2026-11-24, "as good or better"), rom-whole-loops
+# (a generator that ends by itself fades to -40 dB within the other generator's life, msbank.rom_enveloped, and
+# wave 51 played whole, msrompcm.rom_loop `whole`: promoted 2026-11-24, "sounds fantastic"; rom-tails, the tails
+# alone, retired with it).
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -51,34 +54,9 @@ rom_envelope = true
 dry = true
 rom_loops = true
 rom_oneshots = true
-folder = "Hybrid.Real"
-
-[profiles.rom-tails]      # trial (2026-11-24, plans/midisynth-rom-all.md R2): hybrid-real, plus a generator that
-per_song = "hybrid"       # ends by itself fades further than -20 dB of its peak (to -40 at most) as long as it
-rom_attacks = true        # ends no later than the other generator, which holds the voice anyway (msbank.rom_enveloped).
-rom_tails = true          # Marimba's wood (partial 3) ended 40-60 ms in; Munt rings on at -22 to -34 dB for 0.4 s
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-folder = "Rom.Tails"
-
-[profiles.rom-whole-loops]  # trial (2026-11-24, plans/midisynth-rom-all.md R2): rom-tails, plus each generator
-per_song = "hybrid"         # that plays one looped PCM wave with no exact short period (wave 51: Marimba's wood)
-rom_attacks = true          # plays its whole ROM loop from the note-on (msrompcm.rom_loop `whole`), instead of a
-rom_whole_loops = true      # sampled attack and a one-cycle loop
 rom_tails = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-folder = "Rom.WholeLoops"
+rom_whole_loops = true
+folder = "Hybrid.Real"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
