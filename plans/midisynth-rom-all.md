@@ -2,6 +2,24 @@
 
 Status: plan, 2026-11-23. The user, after `hybrid-real` won: "Let's form a plan to take and use all of what we can take, starting with what you suggest." It follows plans/midisynth-rom-pcm.md (stages 0–2a done, 2b dropped; its findings and measurements hold, and aren't repeated here) and that plan's "Left after `hybrid-real`" section.
 
+## Resume here (paused 2026-11-25)
+- **In `hybrid-real` now**, each stage heard and promoted by the user:
+  - R1 `rom_oneshots`;
+  - R2 `rom_tails` + `rom_whole_loops` and `rom_quiet_layers`;
+  - R3 `rom_key_zones` (promoted e07e025).
+- **No trial is open.** `MI.MS.PO` (`just msdisk`) holds `HYBRID.REAL`, `SHARED.BANK` and `STOCK`. All tests pass, and the branch `midisynth-port` is committed and not pushed.
+- **R0 is done** (108e0cd).
+- **Next, by the order below:**
+  - finish R1b, where only Fantasy (MI160) is left: its wave 51 played whole in generator 2. BottleBlow and Sax 1 got their one-shots through `rom_quiet_layers`; Violin 2's bow is inaudible alone, so it's left out.
+  - then R4 (slot copies by key or velocity band). It touches mid2seq and the thinner's grouping.
+- **I asked the user which comes first** (Fantasy or straight to R4). There's no answer yet.
+- **Waiting on the user, from before:**
+  - whether to rewrite the 67 branch commits that carry `Claude-Session:` trailers;
+  - jawaidbazyar2/gssquared PR #257 (stereo-hold fix for the pan flips), which isn't merged.
+- **Steal check note:** GSSquared's `state_get` can time out partway through `just midisynth-stealcheck`. If it does, rerun just the missing runs with `uv run midisynth-stealcheck run --only … --only-songs …`, then run `analyse`.
+
+The section below is the state when the plan was written (2026-11-23).
+
 ## Where things stand
 `hybrid-real` is MI1's only per-song profile. Per sound it takes from the ROM:
 - **TVA envelopes** (`mt32tva`, `rom_envelope`): every generator, at the slot's key and a median velocity.
