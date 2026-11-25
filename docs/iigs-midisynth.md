@@ -800,6 +800,7 @@ R3 of plans/midisynth-rom-all.md, with the pitch finding of "ROM checks" above f
   - Elsewhere: Elec Org 2 is up to +3.4 dB at its lowest keys and −2.9 dB at its highest; Pipe Org 2 (MI153) is −3.4 dB and −27 c at the bottom.
 - **DOC RAM:** unchanged in every song, because the zones share the waves. The bank file is the same size: an InstrumentRec always holds 8 wavelists per generator.
 - **Thinning:** nearly unchanged; the quieter high keys let msthin end a few more silent tails. Notes dropped: MI152 60 → 46, MI153 9 → 8, MI154 11 → 9, MI158 6 → 5, the rest the same.
+- **On the emulated DOC** (`midisynth-stealcheck`, GSSquared, songs 150, 153, 160 and 167). All play to the end, with no notes dropped by MIDI Synth. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-key-zones`: MI150 0/0/12/0 → 0/0/7/0; MI153 0/0/2/0 → 0/0/3/0; MI160 0/0/11/0 → 0/1/11/0; MI167 0/0/4/0 → 0/0/3/0. MI160's `hybrid-real` figures are from the 2026-11-24 run of `rom-quiet-layers`, which equals today's `hybrid-real`: today's run of it hit GSSquared's `state_get` timeout partway.
 - *On the IIgs:* nothing new per tick. At each note-on MIDI Synth scans a generator's wavelists for the first TopKey above the key, now up to 8 compares instead of 1. That's unmeasured, and small next to the note-on's oscillator writes.
 - **Not heard yet.** Listen to the low end of Panpipes and the top of Marimba in MI160, Xylophone in MI160 and MI162, Trombone 2's low notes in MI150, and Pipe Org 2 across MI153.
 
