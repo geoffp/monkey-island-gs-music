@@ -394,7 +394,7 @@ msbanks: extract fetch-munt
     #!/usr/bin/env bash
     set -euo pipefail
     {{lowprio}}
-    for pd in $(uv run python -I -c "import tomllib;c=tomllib.load(open('{{gconf}}/midisynth.toml','rb'));print(' '.join(f'{k}:{v[\"per_song\"]}:{\",\".join(\"--\" + o.replace(\"_\", \"-\") for o in (\"thin\", \"stereo\", \"keep_beating\", \"doc_volume\", \"real_levels\", \"rom_envelope\", \"stereo_render\", \"detuned\", \"dry\", \"rom_loops\", \"rom_attacks\", \"rom_oneshots\", \"rom_whole_loops\", \"rom_tails\", \"rom_quiet_layers\", \"rom_key_zones\", \"rom_loop_layers\", \"rom_median_velocity\", \"pairs_together\") if v.get(o))}' for k,v in c['profiles'].items() if 'per_song' in v))"); do
+    for pd in $(uv run python -I -c "import tomllib;c=tomllib.load(open('{{gconf}}/midisynth.toml','rb'));print(' '.join(f'{k}:{v[\"per_song\"]}:{\",\".join(\"--\" + o.replace(\"_\", \"-\") for o in (\"thin\", \"stereo\", \"keep_beating\", \"doc_volume\", \"real_levels\", \"rom_envelope\", \"stereo_render\", \"detuned\", \"dry\", \"rom_loops\", \"rom_attacks\", \"rom_oneshots\", \"rom_whole_loops\", \"rom_tails\", \"rom_quiet_layers\", \"rom_key_zones\", \"rom_loop_layers\", \"rom_median_velocity\", \"share_layers\", \"share_chords\", \"drop_doubled\", \"pairs_together\") if v.get(o))}' for k,v in c['profiles'].items() if 'per_song' in v))"); do
       IFS=: read -r name design opts <<< "$pd"; opts=${opts//,/ }
       d={{out}}/seq/$name; rm -rf "$d"
       python3 -I src/migs/slotpool.py run -- uv run msbank --game {{game}} --design "$design" $opts {{out}}/extracted/midi/mt32/*.mid -o "$d" > "$d.log" 2>&1 || { cat "$d.log"; exit 1; }

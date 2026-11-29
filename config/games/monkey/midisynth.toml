@@ -69,6 +69,88 @@ rom_loop_layers = true
 rom_median_velocity = true
 folder = "Hybrid.Real"
 
+# Trials (2026-11-29, plans/midisynth-polyphony.md): hybrid-real plus one way to get voices back each, and all
+# three together. share_layers: two parts' notes struck together share one voice, one generator each (msshare.py);
+# share_chords: two notes of one part's chord share one voice; drop_doubled: the thinner lets a note whose pitch
+# class others already sound give way first (msthin rule D). Not heard yet.
+[profiles.share-layers]
+per_song = "hybrid"
+rom_attacks = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+rom_median_velocity = true
+share_layers = true
+folder = "Share.Layers"
+
+[profiles.share-chords]
+per_song = "hybrid"
+rom_attacks = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+rom_median_velocity = true
+share_chords = true
+folder = "Share.Chords"
+
+[profiles.drop-doubled]
+per_song = "hybrid"
+rom_attacks = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+rom_median_velocity = true
+drop_doubled = true
+folder = "Drop.Doubled"
+
+[profiles.share-all]
+per_song = "hybrid"
+rom_attacks = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+rom_median_velocity = true
+share_layers = true
+share_chords = true
+drop_doubled = true
+folder = "Share.All"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

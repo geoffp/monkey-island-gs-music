@@ -42,7 +42,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import docsim2, games, msdetuned, mskeys, msrompcm, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
+from . import docsim2, games, msdetuned, mskeys, msshare, msrompcm, mt32, mt32rom, mt32tva, msstereo, msstereorender, msthin, msvolume, sounds
 from . import midisynth_tuning as dt
 from .docram import SILENCE, Wave, allocate, ram_image
 from .mid2seq import BankMap, convert
@@ -691,7 +691,8 @@ def at_velocity(m: dict, render_note, hold: float, choose) -> list[Part]:
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
           rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False,
           rom_loops=None, rom_attacks: bool = False, rom_oneshots: bool = False, whole_loops: bool = False,
-          tails: bool = False, quiet_layers: bool = False, zoned: bool = False, loop_layers: bool = False):
+          tails: bool = False, quiet_layers: bool = False, zoned: bool = False, loop_layers: bool = False,
+          singles: set[int] | frozenset[int] = frozenset()):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
@@ -706,7 +707,13 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     for a generator that ends while another sustains (rom_enveloped; needs rom_pcm). `quiet_layers`:
     a PCM one-shot with only quiet PCM partials beside it plays as a lone one-shot (oneshot_part).
     `zoned`: each melodic slot in key zones with the ROM's level and pitch per key (key_zones).
-    `loop_layers` (design `hybrid`): a sound with a whole ROM loop stays pairs, together (hybrid_parts)."""
+    `loop_layers` (design `hybrid`): a sound with a whole ROM loop stays pairs, together (hybrid_parts).
+    `singles` (msshare): slots whose two-generator sound also gets its `single` design, for a
+    shared slot; its waves take DOC RAM beside the slot's own.
+
+    Returns (bank, wave bank, program -> slot, rhythm key -> [slot, key], drum seconds, beating
+    slots, one-generator forms: slot -> its sound in generator 1 alone, for every melodic slot
+    in one generator and every one of `singles`)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
@@ -722,9 +729,12 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
             sizes = [len(p.s.loop.data) for p in melodic[m["slot"]] if p.osc != OSC_ONESHOT]
             if any(n > LOOP_BYTES for n in sizes):
                 log(f"    {m['name']:<12} wide loops: {' + '.join(map(str, sizes))} bytes (lowest key {m['low_key']})")
+    single = {m["slot"]: [Part(p.mask, widened(p.s, m["low_key"]), p.osc) for p in at_velocity(
+                  m, render_note, hold, lambda rn, m=m: sample_parts(m, "single", ctrl, rn, hold, rom_pcm, log))]
+              for m in spec["melodic"] if m["slot"] in singles and len(melodic.get(m["slot"], [])) == 2}
     kits, drum_list = kit_layouts([sample_drum(d, render_note) for d in spec["drum"]], log)
     silence_wave = Wave("Silence", bytes([SILENCE]) * 256)
-    waves = [silence_wave, *(w for ps in melodic.values() for p in ps
+    waves = [silence_wave, *(w for ps in [*melodic.values(), *single.values()] for p in ps
                              for w in ((p.s.attack,) if p.osc == OSC_ONESHOT else (p.s.attack, p.s.loop))),
              *(z.wave for z in drum_list)]
     waves = unique(waves)
@@ -740,7 +750,7 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     waves += [w for snd in sr.values() for w in snd.waves]
     pages = allocate(waves, FIRST_PAGE, 255 - reserve)
     used = sum(w.pages for w in waves)
-    loudest = max([p.s.loudness for ps in melodic.values() for p in ps] + [z.loudness for z in drum_list]
+    loudest = max([p.s.loudness for ps in [*melodic.values(), *single.values()] for p in ps] + [z.loudness for z in drum_list]
                   + [snd.loudness for snd in sr.values()] + [snd.loudness for snd in det.values()])
     silence = (pages[silence_wave.name], 0, 0, 4, 0, 0)
     insts = [Instrument("", bytes(INSTRUMENT_SIZE)) for _ in range(INSTRUMENTS)]
@@ -748,6 +758,7 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
         mt32rom.Timbre.unpack(ctrl.timbre_bytes(m["program"])), melodic[m["slot"]], m["key"])} | together
     programs: dict[int, int] = {}
     drums: dict[int, list[int]] = {}
+    forms: dict[int, Instrument] = {}
     for m in spec["melodic"]:
         programs.update(dict.fromkeys(m["covers"], m["slot"]))
         if m["slot"] in sr:
@@ -758,6 +769,13 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
             continue
         zones = key_zones(m, melodic[m["slot"]], ctrl, log) if zoned and m["program"] < 128 else None
         insts[m["slot"]] = instrument(m["name"], melodic[m["slot"]], pages, loudest, silence, zones)
+        if len(melodic[m["slot"]]) == 1:
+            forms[m["slot"]] = insts[m["slot"]]
+        elif m["slot"] in single:
+            ps = single[m["slot"]]
+            forms[m["slot"]] = instrument(m["name"], ps, pages, loudest, silence,
+                                          key_zones(m, ps, ctrl, log) if zoned and m["program"] < 128 else None)
+            log(f"    slot {m['slot']:2d} {m['name']:<12} single form for sharing: partials {ps[0].mask:04b} ({ps[0].s.loudness:.3f})")
         log(f"    slot {m['slot']:2d} {m['name']:<12} key {m['key']}: "
             + ", ".join(f"gen {i + 1} partials {p.mask:04b} ({p.s.loudness:.3f})" for i, p in enumerate(melodic[m["slot"]])))
     for slot, layout in kits.items():
@@ -766,7 +784,7 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     log(f"    DOC RAM: {used} pages of {256 - FIRST_PAGE - reserve}")
     bank = Bank(f"{spec['bank']}.WAV", INSTRUMENTS, insts)
     wb = WaveBank({pages[w.name]: (w.name[:15], w.size_code) for w in waves}, ram_image(waves, pages))
-    return bank, wb, programs, drums, drum_seconds, beating
+    return bank, wb, programs, drums, drum_seconds, beating, forms
 
 
 def sharp_kits(bank: Bank, slots=KIT_SLOTS) -> None:
@@ -852,6 +870,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rom-median-velocity", action="store_true",
                     help="trial: sample each sound (renders, ROM envelopes, key zones) at its median velocity in "
                          "the song instead of 100, its level kept at 100's (plans/midisynth-rom-all.md R4a)")
+    ap.add_argument("--share-layers", action="store_true",
+                    help="trial: two parts' notes struck together share one voice, one generator each (msshare.py)")
+    ap.add_argument("--share-chords", action="store_true",
+                    help="trial: two notes of one part's chord share one voice, one generator each (msshare.py)")
+    ap.add_argument("--drop-doubled", action="store_true",
+                    help="with --thin, trial: a note whose pitch class others already sound gives way first (msthin rule D)")
     ap.add_argument("--stereo", action="store_true",
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
     ap.add_argument("--keep-beating", action="store_true",
@@ -909,6 +933,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--rom-loop-layers needs --rom-whole-loops and --design hybrid")
     if args.rom_median_velocity and args.stereo_render:
         ap.error("--rom-median-velocity doesn't reach --stereo-render's slots")
+    if (args.share_layers or args.share_chords or args.drop_doubled) and not args.thin:
+        ap.error("--share-layers, --share-chords and --drop-doubled need --thin")
+    if (args.share_layers or args.share_chords) and (args.stereo_render or args.doc_volume):
+        ap.error("--share-* doesn't handle --stereo-render or --doc-volume")
     if args.rom_tails and not args.rom_envelope:
         ap.error("--rom-tails needs --rom-envelope")
     if args.detuned and not args.stereo_render:
@@ -929,34 +957,84 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''}{', dry' if args.dry else ''})")
         pans = channel_pans(mido.MidiFile(path))
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}
-        bank, wb, programs, drums, drum_seconds, beating = build(
-            spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots,
-            detuned=args.detuned, dry=args.dry,
-            rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None,
-            rom_attacks=args.rom_attacks, rom_oneshots=args.rom_oneshots, whole_loops=args.rom_whole_loops,
-            tails=args.rom_tails, quiet_layers=args.rom_quiet_layers, zoned=args.rom_key_zones,
-            loop_layers=args.rom_loop_layers)
-        if args.thin:
-            sharp_kits(bank)
-        if args.stereo:
-            kept = {sl: bank.instruments[sl] for sl in sr_slots}    # placed by their own render
-            placed = stereo_bank(bank, [(notes, chan_prog, pans)], programs, drums, ctrl,
-                                 beating=beating if args.keep_beating or args.design == "hybrid" else set(),
-                                 together=args.pairs_together)
-            for sl, inst in kept.items():
-                bank.instruments[sl] = inst
-            print(("    pairs kept on one side: " if args.keep_beating or args.design == "hybrid" else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
-            print("    stereo (left share): " + ", ".join(
-                f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
-        if args.doc_volume:
-            msvolume.remap_bank(bank)
-        first = min(programs.values(), default=1)
-        bmap = BankMap(name, f"{name}.BNK", KIT_SLOTS[0], first, programs, drums, f"{name}.WAV")
-        seq, rep = convert(mido.MidiFile(path), bmap, {}, bank, title=game.song_title(sid))
-        seq, shifts = mskeys.fit_keys(seq, bank, set(KIT_SLOTS))
-        if shifts:
-            print("    keys moved into 36-96 (tuning follows): " + ", ".join(
-                f"{bank.instruments[sl].name.strip()} {sh:+d}" for sl, sh in sorted(shifts.items())))
+
+        def make(singles: frozenset[int]):
+            """The bank and sequence up to the keys' fit, with the log lines (a second pass with
+            `singles` may replace them)."""
+            log: list[str] = []
+            say = log.append
+            placed: dict[int, list[float]] = {}
+            bank, wb, programs, drums, drum_seconds, beating, forms = build(
+                spec, args.design, ctrl, args.smf2wav, args.roms, args.cache, rom_pcm=rom_pcm, stereo_render=sr_slots,
+                detuned=args.detuned, dry=args.dry,
+                rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None,
+                rom_attacks=args.rom_attacks, rom_oneshots=args.rom_oneshots, whole_loops=args.rom_whole_loops,
+                tails=args.rom_tails, quiet_layers=args.rom_quiet_layers, zoned=args.rom_key_zones,
+                loop_layers=args.rom_loop_layers, singles=singles, log=say)
+            if args.thin:
+                sharp_kits(bank)
+            if args.stereo:
+                kept = {sl: bank.instruments[sl] for sl in sr_slots}    # placed by their own render
+                placed = stereo_bank(bank, [(notes, chan_prog, pans)], programs, drums, ctrl,
+                                     beating=beating if args.keep_beating or args.design == "hybrid" else set(),
+                                     together=args.pairs_together)
+                for sl, inst in kept.items():
+                    bank.instruments[sl] = inst
+                say(("    pairs kept on one side: " if args.keep_beating or args.design == "hybrid" else "    beating pairs (not kept together): ") + (", ".join(bank.instruments[sl].name.strip() for sl in sorted(beating)) or "none"))
+                say("    stereo (left share): " + ", ".join(
+                    f"{bank.instruments[sl].name.strip() or sl} " + "/".join(f"{l:.2f}" for l in ls) for sl, ls in sorted(placed.items())))
+            if args.doc_volume:
+                msvolume.remap_bank(bank)
+            first = min(programs.values(), default=1)
+            bmap = BankMap(name, f"{name}.BNK", KIT_SLOTS[0], first, programs, drums, f"{name}.WAV")
+            seq, rep = convert(mido.MidiFile(path), bmap, {}, bank, title=game.song_title(sid))
+            seq, shifts = mskeys.fit_keys(seq, bank, set(KIT_SLOTS))
+            if shifts:
+                say("    keys moved into 36-96 (tuning follows): " + ", ".join(
+                    f"{bank.instruments[sl].name.strip()} {sh:+d}" for sl, sh in sorted(shifts.items())))
+            return bank, wb, programs, drums, drum_seconds, seq, rep, shifts, forms, placed, log
+
+        bank, wb, programs, drums, drum_seconds, seq, rep, shifts, forms, placed, log = make(frozenset())
+        sharing = args.share_layers or args.share_chords
+        shared_slots: dict[int, tuple[int, int, int]] = {}
+
+        def share_voices(bank, seq, forms, shifts, placed, costly):
+            forms = {sl: f for sl, f in ((sl, mskeys.retuned(f, shifts[sl]) if sl in shifts else f)
+                                         for sl, f in forms.items()) if f is not None}
+            lefts = {sl: ls[0] for sl, ls in placed.items()} if args.stereo else None
+            return msshare.share(seq, bank, forms, set(KIT_SLOTS), args.share_layers, args.share_chords, lefts, costly)
+        if sharing:
+            # a two-generator sound needs its `single` form sampled to share a voice: find which
+            # kinds would want one (their own instruments stand in for the zones), then build
+            # again with those; and again with only the ones used, so none takes DOC RAM for nothing
+            two = {sl: bank.instruments[sl] for sl in programs.values() if sl not in forms and sl not in sr_slots}
+            want = msshare.find(seq, {**forms, **two}, set(KIT_SLOTS), args.share_layers, args.share_chords,
+                                msshare.free_slots(seq, bank, set(KIT_SLOTS)), set(two))
+            need = sorted({sl for k in want for sl in (k.p, k.q) if sl in two},
+                          key=lambda sl: -sum(len(k.pairs) for k in want if sl in (k.p, k.q)))
+            first = (bank, wb, programs, drums, drum_seconds, seq, rep, shifts, forms, placed, log)
+            for _ in range(4):
+                if need:
+                    try:
+                        built = make(frozenset(need))
+                    except ValueError as e:     # DOC RAM full: the least-used single form goes first
+                        print(f"    sharing: single forms of slots {need} don't fit ({e}); trying without slot {need[-1]}")
+                        need.pop()
+                        continue
+                else:
+                    built = first
+                b_, _, _, _, _, s_, _, sh_, f_, pl_, _ = built
+                done = share_voices(b_, s_, f_, sh_, pl_, set(need))
+                used = [sl for sl in need if any(sl in (p, q) for p, q, _ in done[1].values())]
+                if used == need:
+                    break
+                need = used
+            bank, wb, programs, drums, drum_seconds, seq, rep, shifts, forms, placed, log = built
+        for line in log:
+            print(line)
+        if sharing:
+            seq, shared_slots, srep = done
+            print(f"    shared voices: {srep.line()}")
         if args.real_levels:      # before thinning: msthin plans voices with the real envelopes
             seq, bank, lrep = msvolume.real_levels(seq, bank)
             print(f"    real levels: {lrep.line()}")
@@ -965,7 +1043,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.thin:
             seq, trep = msthin.thin(seq, bank, kit_slots=set(KIT_SLOTS), drum_seconds=drum_seconds,
                                     loudness=msvolume.real_loudness() if args.real_levels else None,
-                                    silent_first=args.real_levels)
+                                    silent_first=args.real_levels, drop_doubled=args.drop_doubled,
+                                    intervals={sl: d for sl, (_, _, d) in shared_slots.items()},
+                                    parents={sl: (p, q) for sl, (p, q, _) in shared_slots.items()})
             print(f"    thinned to 7 voices: {trep.line()}")
             print("    parts (notes with none / at most 1 of their own audible): " + "; ".join(
                 f"{sl} {bank.instruments[sl].name.strip()} {a:.0%}/{d:.0%}{' lead' if sl in trep.leads else ''}"

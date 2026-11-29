@@ -130,6 +130,8 @@ class _Note:
     role: str = ""
     dropped: bool = False
     new_off: int | None = None      # set when the note is ended early
+    fam: int = -1                   # its part: the slot, or for a shared slot (msshare) its first parent
+    twin: int | None = None         # a shared chord note's second key (two notes of its part)
 
 
 @dataclass
@@ -143,6 +145,7 @@ class ThinReport:
     faded: dict[str, int] = field(default_factory=dict)         # role -> faded held notes ended (rule 2b, 3a)
     silent: int = 0                                             # notes ended at their silent tail (rule 0)
     pad_cut: int = 0                                            # a lead pad's notes ended for a lead's note (rule P)
+    doubled: int = 0                                            # rule D: notes that gave way for being doubled
     leads: tuple[int, ...] = ()                                 # slots kept whole: bass and melody parts
     parts: dict[int, tuple[float, float]] = field(default_factory=dict)  # slot -> share of notes with 0, <= 1 own audible
     cut_seconds: float = 0.0                                    # held time removed (both kinds)
@@ -153,7 +156,9 @@ class ThinReport:
         return (f"{self.notes} notes; leads (slots) {', '.join(map(str, self.leads)) or 'none'}; re-struck {self.restruck}; tails ended {FREE_LAG_S * 1000:.0f} ms early {self.lag_cut}; dropped {n(self.dropped)} ({fmt(self.dropped)}); "
                 f"releases cut {n(self.released)} ({fmt(self.released)}); "
                 f"faded notes ended {n(self.faded)} ({fmt(self.faded)}); silent tails ended {self.silent}; pad notes ended {self.pad_cut}; "
-                f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); {self.cut_seconds:.1f} s cut")
+                f"held notes ended {n(self.held_cut)} ({fmt(self.held_cut)}); "
+                + (f"doubled notes given way {self.doubled}; " if self.doubled else "")
+                + f"{self.cut_seconds:.1f} s cut")
 
 
 def _notes(seq: Sequence) -> list[_Note]:
@@ -210,19 +215,21 @@ def _roles(notes: list[_Note], kit_slots: set[int], end: int, tick_s: float) -> 
     by_slot: dict[int, list[_Note]] = {}
     for n in notes:
         if not n.dropped:
-            by_slot.setdefault(n.slot, []).append(n)
+            by_slot.setdefault(n.fam if n.fam >= 0 else n.slot, []).append(n)
     for slot, ns in by_slot.items():
         if slot in kit_slots:
             for n in ns:
                 n.role = "drum"
             continue
-        alone = sum(1 for n in ns if not any(m is not n and m.on <= n.on and off(m) - n.on > legato for m in ns))
-        if alone >= LINE_SHARE * len(ns):
+        w = lambda n: 1 if n.twin is None else 2
+        alone = sum(1 for n in ns if n.twin is None and not any(m is not n and m.on <= n.on and off(m) - n.on > legato for m in ns))
+        if alone >= LINE_SHARE * sum(map(w, ns)):
             for n in ns:
                 n.role = "line"
             continue
         for n in ns:
-            keys = [m.key for m in ns if m is n or m.on <= n.on < off(m)]     # n: even if zero length
+            keys = [k for m in ns if m is n or m.on <= n.on < off(m)             # n: even if zero length
+                    for k in (m.key, m.twin) if k is not None]
             n.role = ("top" if len(keys) == 1 or n.key == max(keys)
                       else "bottom" if n.key == min(keys) else "inner")
 
@@ -231,7 +238,9 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
          voices: int = VOICES, drum_seconds: dict | None = None,
          free_lag: float = FREE_LAG_S, keep_leads: bool = True,
          loudness=None, silent_first: bool = False,
-         pads_give_way: bool = True) -> tuple[Sequence, ThinReport]:
+         pads_give_way: bool = True, drop_doubled: bool = False,
+         intervals: dict[int, int] | None = None,
+         parents: dict[int, tuple[int, int]] | None = None) -> tuple[Sequence, ThinReport]:
     """A copy of `seq` that never needs more than `voices` voices with `bank`'s envelopes.
     With `drum_seconds`, drum hits last their samples' lengths (`_drum_lengths`). Bass,
     melody and duet parts keep their notes (**Leads**) unless `keep_leads` is False.
@@ -245,7 +254,16 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
     `hybrid-pads`: "sounds great!"), a lead's note that would be dropped ends an inner
     or bottom note of another lead part holding at least PAD_NOTES notes, and more than its own
     part would (rule P: MI165's Shakuhachi tune lost 10-12 notes to Syn Brass4's 4-note pad,
-    a lead because most of its chords start alone)."""
+    a lead because most of its chords start alone).
+    With `drop_doubled` (rule D, trial `drop-doubled`, plans/midisynth-polyphony.md), a note
+    whose pitch classes other held notes already sound (another part's unison or octave, or an
+    octave within a chord) gives way first: among held notes to end, the doubled ones go first;
+    a doubled new note is dropped rather than end a held note that isn't; and a new note that
+    isn't doubled ends a doubled held note (not a lead's, a line's or a drum's) rather than be
+    dropped. `intervals`: slot -> semitones from a note's key to its second pitch (msshare's
+    shared slots), so a shared note sounds two pitch classes. `parents`: shared slot -> the
+    two slots whose notes it plays (msshare): its notes count as the first one's part, and as
+    a lead if either is one."""
     tick_s = 30 / (96 * seq.tempo)
     end = seq.items[-1].time if seq.items else 0
     notes = _notes(seq)
@@ -253,6 +271,11 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
     if drum_seconds:
         _drum_lengths(notes, set(kit_slots), drum_seconds, tick_s)
     _one_per_key(notes, end, rep)
+    parents = parents or {}
+    for n in notes:
+        n.fam = parents.get(n.slot, (n.slot,))[0]
+        if n.slot in parents and parents[n.slot][0] == parents[n.slot][1]:
+            n.twin = n.key + (intervals or {}).get(n.slot, 0)
     _roles(notes, set(kit_slots), end, tick_s)
     kits = set(kit_slots)
 
@@ -305,31 +328,46 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
         by: dict[int, list[_Note]] = {}
         for n in notes:
             if not n.dropped and n.slot not in kits:
-                by.setdefault(n.slot, []).append(n)
+                by.setdefault(n.fam, []).append(n)
         out = set()
         for slot, ns in by.items():
             if ns[0].role == "line":
                 out.add(slot)
                 continue
             gate = 10 ** (-LEAD_AUDIBLE_DB / 20)
-            others = [sum(1 for m in ns if m is not n and m.on <= n.on < cur_off(m)
-                          and level(m, n.on * tick_s) > peak(m) * gate) for n in ns]
-            alone = sum(1 for k in others if k == 0)
-            rep.parts[slot] = (alone / len(ns), sum(1 for k in others if k <= 1) / len(ns))
-            if alone >= LEAD_ALONE * len(ns) or (rep.parts[slot][1] >= LEAD_DUET and len(ns) >= LEAD_MIN_NOTES):
+            # a shared chord note (twin) is two notes of the part, sounding together
+            w = lambda n: 1 if n.twin is None else 2
+            others = [sum(w(m) for m in ns if m is not n and m.on <= n.on < cur_off(m)
+                          and level(m, n.on * tick_s) > peak(m) * gate) + w(n) - 1 for n in ns]
+            total = sum(map(w, ns))
+            alone = sum(w(n) for n, k in zip(ns, others) if k == 0)
+            rep.parts[slot] = (alone / total, sum(w(n) for n, k in zip(ns, others) if k <= 1) / total)
+            if alone >= LEAD_ALONE * total or (rep.parts[slot][1] >= LEAD_DUET and total >= LEAD_MIN_NOTES):
                 out.add(slot)
         return out
 
     lead_slots = leads() if keep_leads else set()
     rep.leads = tuple(sorted(lead_slots))
-    lead = lambda a: a.slot in lead_slots
+    lead = lambda a: a.fam in lead_slots or a.slot in parents and parents[a.slot][1] in lead_slots
+    intervals = intervals or {}
+    pcs = lambda a: {a.key % 12} | ({(a.key + intervals[a.slot]) % 12} if a.slot in intervals else set())
+
+    def doubled(a: _Note, also: _Note | None = None) -> bool:
+        """Rule D: every pitch class of `a` is sounded by another held note (or `also`, the new note)."""
+        if not drop_doubled or a.slot in kits:
+            return False
+        have: set[int] = set()
+        for b in active + ([also] if also is not None else []):
+            if b is not a and not b.dropped and b.slot not in kits and cur_off(b) > n.on:
+                have |= pcs(b)
+        return pcs(a) <= have
     free_t: dict[int, float] = {id(n): env_free(n, cur_off(n)) for n in notes if not n.dropped}
     active: list[_Note] = []
     first = {"line": 0, "drum": 1, "top": 2, "bottom": 3, "inner": 4}     # at one tick, the bass and tune first
     for n in sorted((n for n in notes if not n.dropped), key=lambda n: (n.on, first[n.role])):
         t = n.on * tick_s
         active = [a for a in active if not a.dropped and free_t[id(a)] > t - free_lag]
-        part = lambda a: sum(1 for b in active if b.slot == a.slot)
+        part = lambda a: sum(1 for b in active if b.fam == a.fam)
         while len(active) >= voices:
             # rule 2a: a voice whose envelopes reached 0 only just now may not be free to MIDI
             # Synth yet: end it `free_lag` earlier (a near-silent tail), or if it can't, take the risk
@@ -361,7 +399,7 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
             # a line plays one note at a time: its previous note, still held (legato), ends here
             # (only a legato overlap: a note held on under the next, e.g. MI160's Marimba arpeggio
             # held 4.6 s, is no legato and goes by the rules below)
-            prev = [(a, x) for a in active if n.role == "line" and a.slot == n.slot
+            prev = [(a, x) for a in active if n.role == "line" and a.fam == n.fam
                     and (cur_off(a) - n.on) * tick_s <= LEGATO_S
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None and x > a.on]
             if prev:
@@ -386,7 +424,7 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
             if lead(n):
                 # rule L: a lead's note (bass, melody) is never dropped for other parts' notes:
                 # its own faded note, then another part's held note gives way, then a lead's release
-                own = [(a, x) for a in active if a.slot == n.slot and cur_off(a) > n.on
+                own = [(a, x) for a in active if a.fam == n.fam and cur_off(a) > n.on
                        and level(a, t) <= peak(a) * 10 ** (-FADED_DB / 20)
                        for x in [latest_off(a, t - MARGIN_S)] if x is not None]
                 if own:
@@ -398,7 +436,8 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                 acc = [(a, x) for a in active if not lead(a) and a.slot not in kits
                        for x in [latest_off(a, t - MARGIN_S)] if x is not None]
                 if acc:
-                    a, x = min(acc, key=lambda ax: (level(ax[0], t) > peak(ax[0]) * 10 ** (-FADED_DB / 20),
+                    a, x = min(acc, key=lambda ax: (not doubled(ax[0], n),
+                                                    level(ax[0], t) > peak(ax[0]) * 10 ** (-FADED_DB / 20),
                                                     part(ax[0]) <= PROTECT, part(ax[0]) == 1,
                                                     rank.get(ax[0].role, 0), level(ax[0], t), -ax[0].on))
                     end_early(a, x, rep.held_cut)
@@ -430,12 +469,12 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
             # rule 3: nothing releasing. A small part's note (or a drum) ends any other part's held
             # note; another's ends one of a part holding more notes than its own would (3b)
             small = n.slot in kits or part(n) + 1 <= PROTECT
-            held = [(a, x) for a in active if a.slot not in kits and not lead(a) and a.role != "line" and a.slot != n.slot
+            held = [(a, x) for a in active if a.slot not in kits and not lead(a) and a.role != "line" and a.fam != n.fam
                     and (small or part(a) >= part(n) + 1)
                     for x in [latest_off(a, t - MARGIN_S)] if x is not None]
             if not held:
                 # rule 3a: the new note's own part has a held note well below the new one's peak
-                own = [(a, x) for a in active if a.slot == n.slot and n.slot not in kits and cur_off(a) > n.on
+                own = [(a, x) for a in active if a.fam == n.fam and n.slot not in kits and cur_off(a) > n.on
                        and level(a, t) <= peak(n) * 10 ** (-SAME_PART_DB / 20)
                        for x in [latest_off(a, t - MARGIN_S)] if x is not None]
                 if own:
@@ -454,10 +493,10 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                 # rule P (pads_give_way): a lead's note takes an inner or bottom note of a bigger lead chord
                 # (inner and bottom by the pad's keys sounding now: a chord struck a tick apart
                 # upwards is all "top" by _roles, which judges each note at its own onset)
-                top_key = lambda a: max(b.key for b in active if b.slot == a.slot)
-                low_key = lambda a: min(b.key for b in active if b.slot == a.slot)
+                top_key = lambda a: max(b.key for b in active if b.fam == a.fam)
+                low_key = lambda a: min(b.key for b in active if b.fam == a.fam)
                 pads = [(a, x) for a in active if pads_give_way and lead(n) and lead(a) and a.slot not in kits
-                        and a.slot != n.slot and a.key != top_key(a)
+                        and a.fam != n.fam and a.key != top_key(a)
                         and part(a) >= PAD_NOTES and part(a) > part(n) + 1
                         for x in [latest_off(a, t - MARGIN_S)] if x is not None]
                 if pads:
@@ -466,11 +505,25 @@ def thin(seq: Sequence, bank: Bank, kit_slots: set[int] | frozenset[int] = froze
                     end_early(a, x, rep.held_cut)
                     active.remove(a)
                     continue
+                # rule D: a new note sounding a pitch no one else holds ends a doubled held note instead
+                dbl = [(a, x) for a in active if drop_doubled and not doubled(n) and not lead(a) and a.role != "line"
+                       and cur_off(a) > n.on and doubled(a, n)
+                       for x in [latest_off(a, t - MARGIN_S)] if x is not None]
+                if dbl:
+                    a, x = min(dbl, key=lambda ax: (level(ax[0], t), -ax[0].on))
+                    rep.doubled += 1
+                    end_early(a, x, rep.held_cut)
+                    active.remove(a)
+                    continue
                 drop(n)
                 break
             rank = {"inner": 0, "bottom": 1, "top": 2}
-            a, x = min(held, key=lambda ax: (part(ax[0]) <= PROTECT, part(ax[0]) == 1, rank[ax[0].role],
-                                             level(ax[0], t), -ax[0].on))
+            a, x = min(held, key=lambda ax: (not doubled(ax[0], n), part(ax[0]) <= PROTECT, part(ax[0]) == 1,
+                                             rank[ax[0].role], level(ax[0], t), -ax[0].on))
+            if drop_doubled and doubled(n) and not doubled(a, n):
+                rep.doubled += 1            # rule D: the doubled new note goes, not a pitch of the chord
+                drop(n)
+                break
             end_early(a, x, rep.held_cut)
             active.remove(a)
         if not n.dropped:
