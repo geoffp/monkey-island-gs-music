@@ -111,7 +111,7 @@ def test_partial_curves_add_as_power_in_a_part():
 def test_rom_enveloped_replaces_each_generators_envelope(monkeypatch):
     from migs.mt32bank import Melodic
     calls = []
-    monkeypatch.setattr(tv, "rom_envelope", lambda tb, mask, key, hold, pcm: calls.append(mask) or bytes([mask] * 16))
+    monkeypatch.setattr(tv, "rom_envelope", lambda tb, mask, key, hold, pcm, velocity=100: calls.append(mask) or bytes([mask] * 16))
 
     class Ctrl:
         def timbre_bytes(self, n):

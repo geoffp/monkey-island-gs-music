@@ -71,15 +71,20 @@ class Part:
     osc: int = OSC_SWAP     # the wavelist OscConfig: 3 attack then loop; msrompcm.OSC_BOTH for a ROM attack
 
 
-def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str) -> dict:
+def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str, median_velocity: bool = False) -> dict:
     """A bank spec for one song: every program it plays in its own slot (its median key the
     sampled one, the shared entry's settings kept), the shared drum entries it uses, and
-    defaults for anything else (sounds.complete)."""
+    defaults for anything else (sounds.complete). `median_velocity` (`rom_median_velocity`):
+    each sound is sampled at its median velocity in the song, not 100 (`velocity`)."""
     programs, rhythm = sounds.played([(notes, chan_prog)])
     slots = [s for s in range(INSTRUMENTS) if s not in KIT_SLOTS]
     if len(programs) > len(slots):
         raise ValueError(f"{len(programs)} programs > {len(slots)} melodic slots")
     by_prog = {p: m for m in shared["melodic"] for p in m["covers"]}
+    vels: dict[int, list[int]] = {}
+    for n in notes:
+        if n.channel != sounds.RHYTHM_CHANNEL and (p := program_of(n, chan_prog)) >= 0:
+            vels.setdefault(p, []).append(n.vel)
     melodic = []
     for slot, (p, keys) in zip(slots, sorted(programs.items(), key=lambda kv: -len(kv[1]))):
         base = dict(by_prog.get(p, {}))
@@ -87,6 +92,7 @@ def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str) -> dict:
         base.update(slot=slot, program=p, covers=[p], key=min(MAX_SAMPLED_KEY, int(statistics.median_low(keys))),
                     score_keys=sorted({ks[len(ks) // 4], ks[3 * len(ks) // 4]}), low_key=ks[0],
                     key_counts=dict(collections.Counter(ks)),
+                    velocity=int(statistics.median_low(vels[p])) if median_velocity and p < 128 else REF_VELOCITY,
                     name=mt32.MT32_PRESET_NAMES[p] if p < 128 else base.get("name", f"timbre {p}"))
         melodic.append(base)
     drums = []
@@ -181,17 +187,18 @@ def rom_enveloped(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, pcm, hol
     if m["program"] >= 128:
         return parts
     tb = ctrl.timbre_bytes(m["program"])
-    envs = [mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm) for p in parts]
+    vel = m.get("velocity", REF_VELOCITY)
+    envs = [mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, velocity=vel) for p in parts]
     out = []
     for i, (p, env) in enumerate(zip(parts, envs)):
         others = [e for j, e in enumerate(envs) if j != i]
         if tails and env[6] == 0 and others:
             last = {h: max(envelope_end(e, h) for e in others) for h in TAIL_HELDS}
-            curve = mt32tva.part_curve(tb, p.mask, m["key"], hold, hold + 2.5, pcm)
+            curve = mt32tva.part_curve(tb, p.mask, m["key"], hold, hold + 2.5, pcm, velocity=vel)
             life = min(envelope_end(env, hold), hold)
             was = contour_db(env, curve, life)
             for db in range(TAIL_DB[0], TAIL_DB[1], 2):
-                longer = mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, audible=10 ** (db / 20))
+                longer = mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, velocity=vel, audible=10 ** (db / 20))
                 if longer == env:
                     break
                 if not all(envelope_end(longer, h) <= last[h] for h in TAIL_HELDS):
@@ -292,7 +299,8 @@ def oneshot_part(m: dict, p: Part, parts: list[Part], ctrl: mt32rom.ControlRom, 
             loud = msrompcm.loud_mask(tb, p.mask, m["key"], hold, render_note, p.s.spec["name"], "rom one-shot", log,
                                       against=15, keep=shots)
             if loud != p.mask and msrompcm.lone_oneshot(t, loud, table) is not None:
-                alone = Part(loud, replace(p.s, env=mt32tva.rom_envelope(tb, loud, m["key"], hold, quiet_pcm)), p.osc)
+                alone = Part(loud, replace(p.s, env=mt32tva.rom_envelope(tb, loud, m["key"], hold, quiet_pcm,
+                                                                         velocity=m.get("velocity", REF_VELOCITY))), p.osc)
                 got = oneshot_part(m, alone, parts[:i] + [alone] + parts[i + 1:], ctrl, render_note, hold, log)
                 return got if got is not alone else p
     others = [q for q in parts if q is not p]
@@ -534,7 +542,7 @@ def key_zones(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, log=print) -
     qs = {q.index: q for q in t.partials}
 
     def amp(i: int, k: int) -> int:
-        return mt32tva.basic_amp(mt32tva.Tva.unpack(la32pcm.partial_bytes(tb, i)), k, 100)
+        return mt32tva.basic_amp(mt32tva.Tva.unpack(la32pcm.partial_bytes(tb, i)), k, m.get("velocity", REF_VELOCITY))
 
     def rom_cents(i: int, k: int) -> float:
         r = la32pcm.partial_bytes(tb, i)
@@ -660,6 +668,26 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
     return Instrument.build(name, gens[0], gens[1])
 
 
+REF_VELOCITY = 100          # the velocity a sound is sampled at (the bank's level reference)
+
+
+def at_velocity(m: dict, render_note, hold: float, choose) -> list[Part]:
+    """`choose(render_note)` (choose_parts) with every render at the sound's own `velocity`
+    (`rom_median_velocity`, plans/midisynth-rom-all.md R4a), its parts' loudness scaled back to
+    REF_VELOCITY's: the bank's volumes and MIDI Synth's velocity gain take that as their
+    reference, so a note's level still comes from its velocity once, and only the sound's shape
+    follows the render's (Munt's TVA times, partial balance and TVF at that velocity)."""
+    vel = m.get("velocity", REF_VELOCITY)
+    if vel == REF_VELOCITY:
+        return choose(render_note)
+    parts = choose(lambda **kw: render_note(**{"velocity": vel, **kw}))
+    frames = lambda x: x[:len(x) // 1024 * 1024].reshape(-1, 1024)
+    peak = lambda x: float(np.sqrt(np.max(np.mean(frames(x) ** 2, axis=1))))
+    ratio = (peak(render_note(program=m["program"], key=m["key"], hold=hold))
+             / max(peak(render_note(program=m["program"], key=m["key"], hold=hold, velocity=vel)), 1e-9))
+    return [Part(p.mask, replace(p.s, loudness=p.s.loudness * ratio), p.osc) for p in parts]
+
+
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
           rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False,
           rom_loops=None, rom_attacks: bool = False, rom_oneshots: bool = False, whole_loops: bool = False,
@@ -683,8 +711,9 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
     together: set[int] = set()
-    melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks, together,
-                                       rom_oneshots, whole_loops, tails, quiet_layers, loop_layers)
+    melodic = {m["slot"]: at_velocity(m, render_note, hold, lambda rn, m=m: choose_parts(
+                   m, design, ctrl, rn, hold, log, rom_pcm, rom_loops, rom_attacks, together, rom_oneshots,
+                   whole_loops, tails, quiet_layers, loop_layers))
                for m in spec["melodic"] if m["slot"] not in stereo_render}
     for m in spec["melodic"]:
         if m["slot"] in melodic:
@@ -820,6 +849,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--design", choices=DESIGNS, default="single")
     ap.add_argument("--thin", action="store_true",
                     help="thin each sequence to MIDI Synth's 7 voices (msthin.py) so it never steals")
+    ap.add_argument("--rom-median-velocity", action="store_true",
+                    help="trial: sample each sound (renders, ROM envelopes, key zones) at its median velocity in "
+                         "the song instead of 100, its level kept at 100's (plans/midisynth-rom-all.md R4a)")
     ap.add_argument("--stereo", action="store_true",
                     help="pan each instrument and kit zone as the MT-32 does, for a stereo card (msstereo.py)")
     ap.add_argument("--keep-beating", action="store_true",
@@ -875,6 +907,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--rom-quiet-layers needs --rom-oneshots and --rom-envelope")
     if args.rom_loop_layers and not (args.rom_whole_loops and args.design == "hybrid"):
         ap.error("--rom-loop-layers needs --rom-whole-loops and --design hybrid")
+    if args.rom_median_velocity and args.stereo_render:
+        ap.error("--rom-median-velocity doesn't reach --stereo-render's slots")
     if args.rom_tails and not args.rom_envelope:
         ap.error("--rom-tails needs --rom-envelope")
     if args.detuned and not args.stereo_render:
@@ -891,7 +925,7 @@ def main(argv: list[str] | None = None) -> int:
         sid = path.stem.split("-")[0]
         name = f"{game.prefix}{sid}"
         notes, chan_prog = read_notes(path)[:2]
-        spec = song_spec(shared, notes, chan_prog, name)
+        spec = song_spec(shared, notes, chan_prog, name, median_velocity=args.rom_median_velocity)
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''}{', dry' if args.dry else ''})")
         pans = channel_pans(mido.MidiFile(path))
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}

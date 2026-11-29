@@ -66,6 +66,24 @@ rom_key_zones = true
 rom_loop_layers = true
 folder = "Hybrid.Real"
 
+[profiles.rom-median-velocity]    # trial (2026-11-29): hybrid-real, but each sound sampled at its median velocity in the song, not 100 (plans/midisynth-rom-all.md R4a)
+per_song = "hybrid"
+rom_attacks = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+rom_median_velocity = true
+folder = "Rom.MedianVel"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

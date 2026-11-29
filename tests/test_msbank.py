@@ -191,7 +191,7 @@ def test_rom_tails_fade_further_only_within_the_other_generators_life(monkeypatc
     from migs.munt import SR
     monkeypatch.setattr(mt32tva, "rom_envelope", rom_envelope)
     monkeypatch.setattr(mt32tva, "part_curve",          # the ROM's contour: the slow decay's
-                        lambda tb, mask, key, hold, seconds, pcm: envelope_curve(env(20), hold, seconds, fs=SR) / 127)
+                        lambda tb, mask, key, hold, seconds, pcm, velocity=100: envelope_curve(env(20), hold, seconds, fs=SR) / 127)
     ctrl = type("C", (), {"timbre_bytes": lambda self, p: b""})()
     s = Melodic({"name": "x"}, Wave("a", b"\x80"), Wave("l", b"\x80"), 1.0, 1.0, env(28), 1.0, 1.0)
     parts = [mb.Part(0b0011, s), mb.Part(0b0100, s)]
@@ -205,7 +205,7 @@ def test_rom_tails_fade_further_only_within_the_other_generators_life(monkeypatc
     assert got[1].s.env == env(28)
     long_life = env(10)                                                # a tail that misfits the ROM's start
     monkeypatch.setattr(mt32tva, "part_curve",
-                        lambda tb, mask, key, hold, seconds, pcm: envelope_curve(env(28), hold, seconds, fs=SR) / 127)
+                        lambda tb, mask, key, hold, seconds, pcm, velocity=100: envelope_curve(env(28), hold, seconds, fs=SR) / 127)
     got = mb.rom_enveloped(m, parts, ctrl, None, 2.0, log=lambda *a: None, tails=True)
     assert got[1].s.env == env(28)
 
@@ -262,3 +262,29 @@ def test_a_zoned_instrument_shares_its_waves_and_moves_each_zones_volume_and_rom
     base = dt.tuning_for(26000.0, 60, 4)
     assert 1200 * (tune(0) - base) == pytest.approx(10.0, abs=0.8)   # A moved, within MIDI Synth's fine step
     assert 1200 * (tune(1) - base) == pytest.approx(-20.0, abs=0.8)
+
+
+def test_rom_median_velocity_samples_each_sound_at_its_median_velocity():
+    shared = {"bank": "MI1", "melodic": [], "drum": []}
+    notes = [Note(0.0, 0.5, 60, v, 1) for v in (40, 50, 90)] + [Note(0.0, 0.5, 60, 70, 2)]
+    by = lambda spec: {m["program"]: m["velocity"] for m in spec["melodic"]}
+    assert by(mb.song_spec(shared, notes, {1: 97, 2: 41}, "X")) == {97: 100, 41: 100}
+    assert by(mb.song_spec(shared, notes, {1: 97, 2: 41}, "X", median_velocity=True)) == {97: 50, 41: 70}
+
+
+def test_at_velocity_renders_at_the_sounds_velocity_and_keeps_100s_level():
+    import numpy as np
+    seen = []
+
+    def render_note(program, key, hold, velocity=100, **kw):
+        seen.append(velocity)
+        return np.full(4096, velocity / 200)                # twice as loud at 100 as at 50
+
+    def choose(rn):
+        rn(program=0, key=60, hold=1.0, timbre=b"")
+        return [mb.Part(1, mb.Melodic({}, None, None, 1.0, 1.0, b"", 0.25, 1.0))]
+
+    m = {"program": 97, "key": 60, "velocity": 50}
+    (p,) = mb.at_velocity(m, render_note, 1.0, choose)
+    assert seen[0] == 50 and p.s.loudness == pytest.approx(0.5)
+    assert mb.at_velocity({**m, "velocity": 100}, render_note, 1.0, choose)[0].s.loudness == 0.25
