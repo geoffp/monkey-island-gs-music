@@ -12,7 +12,7 @@ Status: plan, 2026-11-23. The user, after `hybrid-real` won: "Let's form a plan 
 - **No trial is open.** `MI.MS.PO` (`just msdisk`) holds `HYBRID.REAL`, `SHARED.BANK` and `STOCK`.
 - **R1b is done.** Fantasy (MI160) plays wave 51 whole in generator 2 (`rom_loop_layers`). Ice Rain is refused because its PCM 106 glides. BottleBlow and Sax 1 came through `rom_quiet_layers`, and Violin 2's bow is inaudible alone.
 - **Next: R4** (slot copies by key or velocity band). It touches mid2seq and the thinner's grouping. Its first step is to count the note-ons per band, to see which sounds cross bands at all.
-- **Waiting on the user, from before:** whether to rewrite the 67 branch commits that carry `Claude-Session:` trailers.
+- **Session trailers:** removed 2026-11-28 from all 75 branch commits that had them (`git filter-branch --msg-filter`; trees, authors and dates unchanged; the old history is kept as `backup/midisynth-port-before-trailer-rewrite`). 114 commits already on `origin/main` still carry them. Removing those would mean force-pushing `main` and moving the release tags, and that's the user's call.
 - **GSSquared PR #257** (stereo-hold fix for the pan flips) was merged upstream 2026-11-26. No release has it yet (v1.1.0, 2026-11-20, is the latest), so `fetch-gssquared` stays pinned until one does.
 - **Steal check note:** GSSquared's `state_get` can time out partway through `just midisynth-stealcheck`. If it does, rerun just the missing runs with `uv run midisynth-stealcheck run --only … --only-songs …`, then run `analyse`.
 
