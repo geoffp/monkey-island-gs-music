@@ -292,6 +292,9 @@ def share(seq: Sequence, bank: Bank, forms: dict[int, Instrument], kit_slots: se
             off = items[a.off_i]
             items[a.off_i] = SeqItem(off.track, max(a.off, b.off), 0x80 | kd.slot, off.data)
             gone |= {b.on_i, b.off_i}
-    order = sorted((it.time, 0 if it.status & 0xF0 == 0x80 else 1, i) for i, it in enumerate(items) if i not in gone)
-    out = replace(seq, items=[items[i] for *_, i in order])
+    # by time, keeping the items' order within a tick: putting note-offs first would end a
+    # zero-length note before it starts, and its key's later note-offs would each end the note
+    # before (MIDI Synth pairs them first in, first out: MI152's organ held to the next strike)
+    order = sorted((i for i in range(len(items)) if i not in gone), key=lambda i: items[i].time)
+    out = replace(seq, items=[items[i] for i in order])
     return out, {kd.slot: (kd.p, kd.q, kd.d) for kd in kinds}, rep

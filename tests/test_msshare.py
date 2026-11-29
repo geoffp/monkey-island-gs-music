@@ -109,3 +109,15 @@ def test_a_shared_chord_note_counts_as_its_parts_two_notes():
     _, shared = thin(seq(split), b, intervals={4: 4}, parents={4: (2, 2)})
     assert rw.leads == () and alone.leads != ()                          # unshared: a chord, no lead
     assert shared.leads == () and shared.parts == rw.parts
+
+
+def test_a_zero_length_note_keeps_its_note_off_after_sharing():
+    items = busy(0, 96 * 40)
+    for i in range(10):
+        t = i * 192
+        items += [on(t, 60, 0), off(t + 150, 60, 0), on(t, 64, 0), off(t + 150, 64, 0)]
+    items += [on(3000, 50, 0), off(3000, 50, 0), on(3100, 50, 0), off(3110, 50, 0)]   # a zero-length note, then a short one
+    s0 = Sequence("B", sorted(items, key=lambda i: i.time), tempo=60)              # each note-on before its note-off
+    s, shared, _ = msshare.share(s0, bank(), {0: MONO}, set(), layers=False, chords=True)
+    assert shared
+    assert [(n.on, n.off) for n in _notes(s) if n.key == 50 and n.slot == 0] == [(3000, 3000), (3100, 3110)]
