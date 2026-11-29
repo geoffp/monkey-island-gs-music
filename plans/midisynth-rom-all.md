@@ -6,9 +6,12 @@ Status: plan, 2026-11-23. The user, after `hybrid-real` won: "Let's form a plan 
 - **In `hybrid-real` now**, each stage heard and promoted by the user:
   - R1 `rom_oneshots`;
   - R2 `rom_tails` + `rom_whole_loops` and `rom_quiet_layers`;
-  - R3 `rom_key_zones` (promoted e07e025).
+  - R3 `rom_key_zones` (promoted e07e025);
+  - R1b `rom_loop_layers` (promoted 2026-11-28: "a neutral change; if it's conceptually more accurate, let's keep it").
 - **R0 is done** (108e0cd).
-- **Open trial: R1b, `rom-loop-layers`** (folder `Rom.LoopLayers`, `rom_loop_layers`; docs/iigs-midisynth.md "Whole ROM loops in their own generator"). Fantasy (MI160) stays pairs on one side with wave 51 whole in generator 2, instead of `single`. Only MI160 changes. Ice Rain (MI162) was caught too, and refused: its PCM 106 glides 816.5 c, which a loop freezes. **Waiting for the user to listen.** BottleBlow and Sax 1 got their one-shots through `rom_quiet_layers`; Violin 2's bow is inaudible alone, so it's left out. After R1b: R4 (slot copies by key or velocity band), which touches mid2seq and the thinner's grouping.
+- **No trial is open.** `MI.MS.PO` (`just msdisk`) holds `HYBRID.REAL`, `SHARED.BANK` and `STOCK`.
+- **R1b is done.** Fantasy (MI160) plays wave 51 whole in generator 2 (`rom_loop_layers`). Ice Rain is refused because its PCM 106 glides. BottleBlow and Sax 1 came through `rom_quiet_layers`, and Violin 2's bow is inaudible alone.
+- **Next: R4** (slot copies by key or velocity band). It touches mid2seq and the thinner's grouping. Its first step is to count the note-ons per band, to see which sounds cross bands at all.
 - **Waiting on the user, from before:** whether to rewrite the 67 branch commits that carry `Claude-Session:` trailers.
 - **GSSquared PR #257** (stereo-hold fix for the pan flips) was merged upstream 2026-11-26. No release has it yet (v1.1.0, 2026-11-20, is the latest), so `fetch-gssquared` stays pinned until one does.
 - **Steal check note:** GSSquared's `state_get` can time out partway through `just midisynth-stealcheck`. If it does, rerun just the missing runs with `uv run midisynth-stealcheck run --only … --only-songs …`, then run `analyse`.
@@ -60,7 +63,7 @@ The design per sound built Violin 2 (MI161), Sax 1 (MI163), BottleBlow (MI160, 1
 
 That loses the in-between pan: each generator sits on one side or in the centre. So R1b is a trial of its own, after R1 is heard, and only for sounds whose PCM partial is audible on its own (Sax 1's PCM 30, 17 %; Fantasy's wave 51, 11 %; BottleBlow's PCM 29, 8 %; Violin 2's bow is 0 %, so leave it out).
 
-**Built 2026-11-28** as the trial profile `rom-loop-layers` (folder `Rom.LoopLayers`, `rom_loop_layers`; docs/iigs-midisynth.md "Whole ROM loops in their own generator"). Fantasy is pairs on one side, with wave 51 whole in generator 2: whole-note docsim2 −2.40 → −3.14 dB, DOC RAM 181 → 213 pages, and no notes dropped in GSSquared. Ice Rain's PCM 106 is refused because its 816.5 c glide would freeze in a loop. Not heard yet.
+**Built 2026-11-28** as the trial profile `rom-loop-layers` (folder `Rom.LoopLayers`, `rom_loop_layers`; docs/iigs-midisynth.md "Whole ROM loops in their own generator"). Fantasy is pairs on one side, with wave 51 whole in generator 2: whole-note docsim2 −2.40 → −3.14 dB, DOC RAM 181 → 213 pages, and no notes dropped in GSSquared. Ice Rain's PCM 106 is refused because its 816.5 c glide would freeze in a loop. **Heard and promoted into `hybrid-real` 2026-11-28** ("a neutral change; if it's conceptually more accurate, let's keep it"). Fantasy is about 22 dB under MI160's mix, on the MT-32 too.
 
 ### R2: ROM loops that have no short period, played whole (`rom_whole_loops`)
 **Built 2026-11-24, partly,** as two trials, `rom-tails` and `rom-whole-loops` (docs/iigs-midisynth.md "ROM tails and whole ROM loops"). Done: wave 51 whole for Marimba gen 2, the only MI1 generator it fits (Fantasy is `single`: R1b). Found on the way: Marimba's wood ended 40–60 ms in, cut by the −20 dB end rule, so the whole loop was inaudible without `rom_tails` (a generator fades to −40 dB when the other generator holds the voice anyway). **Heard 2026-11-24** ("I think ROM.WHOLELOOPS sounds fantastic") and promoted into `hybrid-real` with `rom_tails`. The rest, 2026-11-24 (docs/iigs-midisynth.md "ROM one-shots under quiet layers"): wave 53 and every wave 54 breath measured more than 30 dB under their sounds (−32 to −40 dB), so they get no loops. Instead the trial `rom-quiet-layers` (folder `Rom.QuietLayer`) leaves them out of a generator and plays its PCM one-shot as R1 does: Shakuhachi, plus BottleBlow and Sax 1 (part of R1b). **Heard and promoted into `hybrid-real` 2026-11-24** ("I think this is good").

@@ -806,7 +806,9 @@ R3 of plans/midisynth-rom-all.md, with the pitch finding of "ROM checks" above f
 - *On the IIgs:* nothing new per tick. At each note-on MIDI Synth scans a generator's wavelists for the first TopKey above the key, now up to 8 compares instead of 1. That's unmeasured, and small next to the note-on's oscillator writes.
 - **Heard 2026-11-25** in GSSquared: as good or better, a small difference (expected: most notes move under 1.5 dB and a few cents; the big moves are on a few extreme notes).
 
-## Whole ROM loops in their own generator (`rom_loop_layers`: trial profile `rom-loop-layers`, folder `Rom.LoopLayers`, 2026-11-28)
+## Whole ROM loops in their own generator (`rom_loop_layers`: in `hybrid-real` since 2026-11-28)
+Promoted 2026-11-28 from the trial profile `rom-loop-layers` (folder `Rom.LoopLayers`, gone now). The user: "I think this is a neutral change; if it's conceptually more accurate, let's keep it." It is: Fantasy's partial 3 now plays from the ROM in a generator of its own, and the whole note scores closer to Munt. The rebuilt `hybrid-real` is byte-identical to the trial (48 files).
+
 This is R1b of plans/midisynth-rom-all.md, its last sound. The design per sound (`msbank.hybrid_parts`) turned MI160's Fantasy into `single`: the whole sound in generator 1, copied to generator 2 so it pans 0.71 left as the MT-32 does. That was because its generator 2 alone is odd (−14.4 dB and +1.2 dB alone; `ODD_ALONE_DB`). So the whole wave 51 loop that `rom_whole_loops` builds for its partial 3 was thrown away. A ROM attack or one-shot already keeps a lopsided sound as pairs on one side. `rom_loop_layers` lets a whole ROM loop (`msbank.is_whole_loop`: its attack is its loop) do the same.
 - **Fantasy, MI160:**
   - generator 1 plays partials 1–2 (the two slow synth partials, rendered without partial 3);
@@ -824,7 +826,8 @@ This is R1b of plans/midisynth-rom-all.md, its last sound. The design per sound 
 - **On the emulated DOC** (`just midisynth-stealcheck 160 "hybrid-real rom-loop-layers"`, GSSquared, 2026-11-28): both play to the end, with 2142 of 2146 and 2131 of 2136 notes matched. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-loop-layers`: 0/1/16/1 → 0/1/13/0. One of the 13 is a Fantasy release (33.25 s, 0.05 s lost). Fantasy's release tails: median 0.09 → 0.06 s (model 0.10).
 - *On the IIgs:* nothing new per tick and the same voices. Generator 2 now plays its own wave instead of generator 1's copy, so the oscillator writes at note-on are the same.
 - **Hard to hear, on the MT-32 too.** MI160 has 42 Fantasy notes on channel 7, in phrases at 27.5–35.0, 43.1–45.1, 70.8–78.3 and 85.7–91.8 s. They're held only 0.04–0.53 s at velocities 21–73, while the synth partials take about 1 s to swell. Fantasy's part through Munt alone has an RMS of −47.8 dBFS over its span, against −25.3 for the whole song: about 22 dB under the mix. What does sound in those short notes is mostly partial 3, the wave 51 layer, which starts at once.
-- **Listen to:** folder `Rom.LoopLayers` against `Hybrid.Real`, MI160, at the phrases above. Is the wave 51 shimmer worth Fantasy sitting fully on the left? The user couldn't pick Fantasy out in the song (2026-11-28); solo renders were made for a comparison.
+- **Listen to:** folder `Rom.LoopLayers` against `Hybrid.Real`, MI160, at the phrases above. Is the wave 51 shimmer worth Fantasy sitting fully on the left? The user couldn't pick Fantasy out in the song (2026-11-28), so solo renders were made for a comparison: Munt's channel 7 alone, and each bank's Fantasy through the offline DOC renderer.
+- **Heard 2026-11-28:** neutral, and kept because it's closer to the ROM's design.
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.

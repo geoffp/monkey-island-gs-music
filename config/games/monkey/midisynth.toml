@@ -46,7 +46,9 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # alone, retired with it), rom-quiet-layers (a PCM one-shot beside PCM partials 20 dB under the sound plays
 # whole without them, msbank.oneshot_part: promoted 2026-11-24, "I think this is good"), rom-key-zones (up to 8
 # key zones a slot with the ROM's level and pitch per key, msbank.key_zones: promoted 2026-11-25, "clearly as good
-# or better").
+# or better"), rom-loop-layers (a sound with a whole ROM loop that doesn't glide stays pairs on one side instead of
+# single, msbank.hybrid_parts: MI160's Fantasy; promoted 2026-11-28, "a neutral change; if it's conceptually more
+# accurate, let's keep it").
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -61,24 +63,8 @@ rom_tails = true
 rom_whole_loops = true
 rom_quiet_layers = true
 rom_key_zones = true
-folder = "Hybrid.Real"
-
-[profiles.rom-loop-layers]  # trial (plans/midisynth-rom-all.md R1b, 2026-11-28): hybrid-real, but a sound with a whole
-per_song = "hybrid"         # ROM loop stays pairs on one side instead of `single` (msbank.hybrid_parts loop_layers):
-rom_attacks = true          # generator 1 the render without that partial, generator 2 the ROM loop. MI1: MI160's
-thin = true                 # Fantasy, p3 wave 51. Loses the in-between pan.
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
 rom_loop_layers = true
-folder = "Rom.LoopLayers"
+folder = "Hybrid.Real"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
