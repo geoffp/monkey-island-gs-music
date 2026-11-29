@@ -858,7 +858,7 @@ Promoted 2026-11-29 from the trial profile `rom-median-velocity` (folder `Rom.Me
   - MI165: Shakuhachi (median velocity 73) has its breath one-shot about 2 dB up against its body (gen 1 0.052 → 0.066).
 - *On the IIgs:* nothing new; the bank layout, the notes and the voices are the same.
 - **Not run:** the DOC steal check (nothing about the voices changed).
-- **Next:** R4b, slot copies, only for what is left (mainly Marimba and Pipe Org 2, by key). NTP may gain the same way (`plans/backlog.md`).
+- **Next:** R4b, slot copies for what is left (mainly Marimba and Pipe Org 2, by key), is set aside (the user, 2026-11-29). NTP may gain the same way (`plans/backlog.md`).
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
