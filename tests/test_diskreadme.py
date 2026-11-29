@@ -42,13 +42,12 @@ def test_monkey_islands_readme_comes_out_as_it_was_written_by_hand(tmp_path):
                "out too loud.\n\n"   # the default since 2026-11-16
                "The instruments are sampled from the MT-32 without the faint reverb\n"
                "its recordings otherwise carry, so drum and note tails end where\n"
-               "the instrument does.\n\n")   # dry renders, the default since 2026-11-22
-    trials = ("SHOT.PER.SONG  As INST.PER.SONG, but a decaying sound whose tone\n"
-              "               changes as it fades may be stored whole, as one long\n"
-              "               sample, instead of an attack and a loop. A trial.\n\n")
+               "the instrument does.\n\n"   # dry renders, the default since 2026-11-22
+               "In INST.PER.SONG, a decaying sound whose tone changes as it fades\n"
+               "may be stored whole, as one long sample, instead of an attack and a\n"
+               "loop.\n\n")   # long one-shots, MI1's inst-per-song since 2026-11-29
     want = (old.stdout.replace(*shared).replace("The file names (", loops + "The file names (")
-            .replace("and coarser.\n\n", "and coarser.\n\n" + trials + real_gs, 1)
-            .replace("built two ways:", "built in several ways:"))
+            .replace("and coarser.\n\n", "and coarser.\n\n" + real_gs, 1))
     assert dr.render(TEMPLATE.read_text(), facts) == want
 
 
@@ -63,7 +62,7 @@ def test_a_short_folder_drops_the_placeholder_sentence(tmp_path):
     facts = dr.song_facts(stage(tmp_path, ids=(1, 2, 3)), "MI")
     text = dr.render(TEMPLATE.read_text(), facts)
     assert "GAP" not in text and "[[" not in text and "{" not in text
-    assert "/SONGS holds the same 3 songs built in several ways:" in text
+    assert "/SONGS holds the same 3 songs built two ways:" in text
     assert text.rstrip().endswith("The file names (MI1 to MI3) are the game's sound numbers.")
     assert max(len(l) for l in text.splitlines()) <= dr.WIDTH
 
