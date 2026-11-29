@@ -63,9 +63,9 @@ class ModSample:
     base_note: int = 0          # NTP note index (0-71) that plays MT-32 key `key0`
     key0: int = 60
     kind: str = "melodic"       # "melodic", "drum", or the silent "rest"
-    level: float = 1.0          # peak amplitude of the source (Munt, velocity 100, CC7 100) / data peak
+    level: float = 1.0          # peak amplitude of the source (Munt, at its sampling velocity, CC7 100) / data peak
     vel_v: np.ndarray = field(default_factory=lambda: np.array([0.0, 127.0]))  # velocity response:
-    vel_g: np.ndarray = field(default_factory=lambda: np.array([0.0, 1.27]))   # gain vs velocity 100
+    vel_g: np.ndarray = field(default_factory=lambda: np.array([0.0, 1.27]))   # gain vs the sampling velocity
     key_v: np.ndarray = field(default_factory=lambda: np.array([0.0]))         # key response:
     key_g: np.ndarray = field(default_factory=lambda: np.array([1.0]))         # gain vs key0
     env_t: np.ndarray = field(default_factory=lambda: np.zeros(1))   # seconds after note-on
@@ -413,11 +413,59 @@ _PEAKS: dict[int, float] = {}
 _SPANS: dict[tuple, tuple[np.ndarray, list]] = {}
 
 
-@functools.lru_cache(maxsize=None)
-def cached_render(munt: Munt, program: int | None, key: int, hold: float, velocity: int = 100,
+# Each melodic program's sampling velocity in the song being built (`median_velocity`): its
+# samples, docsim2's references and every other render that names no velocity play at it.
+# Empty: velocity 100 for all (the samples as they always were). Set per song by ntpmod.
+_SAMPLE_VEL: dict[int, int] = {}
+
+
+# docsim2's references, when they differ from the samples' (`median_velocity = "refs"`: an
+# evaluation, the samples at 100 scored against Munt at the median velocities)
+_REF_VEL: dict[int, int] = {}
+
+
+def set_sample_velocities(v: dict[int, int], refs_only: bool = False) -> None:
+    """Program -> the velocity its renders play at, for the song about to be built (with
+    `refs_only`, only docsim2's references: ref_velocity)."""
+    _SAMPLE_VEL.clear()
+    _REF_VEL.clear()
+    (_REF_VEL if refs_only else _SAMPLE_VEL).update({p: int(x) for p, x in v.items() if int(x) != 100})
+
+
+def ref_velocity(program: int | None) -> int:
+    """The velocity docsim2's reference renders of `program` play at."""
+    return _REF_VEL.get(program, sample_velocity(program)) if program is not None else 100
+
+
+def sample_velocity(program: int | None) -> int:
+    """The velocity `program`'s samples are rendered at (100 unless `median_velocity` set it)."""
+    return _SAMPLE_VEL.get(program, 100) if program is not None else 100
+
+
+def median_velocities(notes, programs: dict[int, int], rhythm: int) -> dict[int, int]:
+    """Each melodic program's median note-on velocity in a song (`median_velocity`): MI1 plays
+    mostly at 48-80, where the MT-32 is darker and its envelopes and partial balance differ
+    from velocity 100's (plans/midisynth-rom-all.md R4)."""
+    from .ntpsong import program_of
+    by: dict[int, list[int]] = {}
+    for n in notes:
+        if n.channel != rhythm and (p := program_of(n, programs)) >= 0:
+            by.setdefault(p, []).append(n.vel)
+    return {p: int(round(float(np.median(v)))) for p, v in by.items()}
+
+
+def cached_render(munt: Munt, program: int | None, key: int, hold: float, velocity: int | None = None,
                   volume: int = 100) -> np.ndarray:
     """munt.render, cached in-process (read-only arrays): each sound's velocity and key
-    responses were re-measured from the same WAVs for every song."""
+    responses were re-measured from the same WAVs for every song. `velocity` None: the
+    program's sampling velocity (sample_velocity)."""
+    return _cached_render(munt, program, key, hold, sample_velocity(program) if velocity is None else velocity,
+                          volume)
+
+
+@functools.lru_cache(maxsize=None)
+def _cached_render(munt: Munt, program: int | None, key: int, hold: float, velocity: int,
+                   volume: int) -> np.ndarray:
     x = munt.render(program=program, key=key, hold=hold, velocity=velocity, volume=volume)
     x.flags.writeable = False
     return x
@@ -428,9 +476,11 @@ def forget_renders() -> None:
     back). They are re-read from the WAV cache on next use, so results don't change; a build
     worker calls this after each song, or it would hold every song's renders (MI2: 0.26 GB a
     song, growing past 1 GB a worker in six songs)."""
-    cached_render.cache_clear()
+    _cached_render.cache_clear()
     _PEAKS.clear()
     _SPANS.clear()
+    _SAMPLE_VEL.clear()                 # the next song sets its own (median_velocity)
+    _REF_VEL.clear()
 
 
 def _normalised(data: np.ndarray) -> tuple[np.ndarray, float]:
@@ -449,10 +499,11 @@ def _peak(x: np.ndarray) -> float:
     return v
 
 
-def velocity_response(render_at: Callable[[int], np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """Peak level vs velocity, relative to velocity 100, measured from renders (the MT-32's
+def velocity_response(render_at: Callable[[int], np.ndarray], ref_vel: int = 100) -> tuple[np.ndarray, np.ndarray]:
+    """Peak level vs velocity, relative to `ref_vel` (the velocity the sample was rendered at,
+    so that `level` x the gain is a note's MT-32 peak), measured from renders (the MT-32's
     velocity sensitivity differs per timbre: closed hat x2.5 at 127, bass x1.4)."""
-    ref = _peak(render_at(100)) or 1.0
+    ref = _peak(render_at(ref_vel)) or 1.0
     # No (0, 0) anchor: velocity 1 is not silent on the MT-32 (Harp 1 plays it 15 dB under
     # velocity 100), and Atlantis writes whole parts at velocity 1-6.
     return (np.array(VEL_POINTS, float),
@@ -471,7 +522,7 @@ def key_response(render_at: Callable[[int], np.ndarray], key0: int, lo: int, hi:
 def cc7_curve(munt: Munt, program: int = 50, key: int = 67) -> tuple[np.ndarray, np.ndarray]:
     """The MT-32 part-volume (CC7) curve, gain relative to CC7 100, measured in Munt. It is
     steep (about 0.35 at 64, 0.11 at 40) and the same on melodic and rhythm parts."""
-    lv = [_peak(cached_render(munt, program, key, 0.5, volume=v)) for v in CC7_POINTS]
+    lv = [_peak(cached_render(munt, program, key, 0.5, velocity=100, volume=v)) for v in CC7_POINTS]
     ref = lv[CC7_POINTS.index(100)] or 1.0
     return np.array(CC7_POINTS, float), np.array(lv) / ref
 
@@ -1201,7 +1252,8 @@ def build_melodic(m: dict, cfg: dict, keys: tuple[int, int], munt: Munt, tables,
                 line = (f"  {m['name']:<12} long one-shot {len(s.data):5d} B @ {r1:6.0f} Hz ({s.seconds * 1000:4.0f} ms "
                         f"of {t_end * 1000:.0f} ms), decay from row volumes down to {20 * math.log10(env_g[-1]):.0f} dB, "
                         f"note {n0:2d} ft {ft:+d}, keys {lo}-{hi}")
-    s.vel_v, s.vel_g = velocity_response(lambda v: cached_render(munt, m["program"], m["key"], 0.5, velocity=v))
+    s.vel_v, s.vel_g = velocity_response(lambda v: cached_render(munt, m["program"], m["key"], 0.5, velocity=v),
+                                         sample_velocity(m["program"]))
     s.key_v, s.key_g = key_response(lambda kk: cached_render(munt, m["program"], kk, 0.5), m["key"], *src.keys)
     return s, line
 

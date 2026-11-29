@@ -376,3 +376,29 @@ def test_rate_summary_lists_every_sample_rate_but_the_rest():
     k.rate = 24803.0
     r = smp.rest_sample()
     assert smp.rate_summary([a, k, r]) == "Organ 60:12544 Kick:24803"
+
+
+def test_median_velocity_renders_each_sound_at_its_songs_median_and_keeps_levels_true():
+    from migs.ntpsong import Note
+    notes = [Note(0, 1, 60, v, 0, program=5) for v in (40, 50, 60, 90)] + [Note(0, 1, 36, 127, 9, program=0)]
+    assert smp.median_velocities(notes, {}, 9) == {5: 55}
+    seen = []
+
+    class FakeMunt:
+        def render(self, *, program, key, hold, velocity, volume):
+            seen.append(velocity)
+            return np.full(4410, velocity / 127.0)        # peak proportional to velocity
+
+    try:
+        smp.set_sample_velocities({5: 55, 7: 100})
+        assert smp.sample_velocity(5) == 55 and smp.sample_velocity(7) == 100 and smp.sample_velocity(None) == 100
+        fm = FakeMunt()
+        smp.cached_render(fm, 5, 60, 0.5)
+        smp.cached_render(fm, 5, 60, 0.5, velocity=100)
+        assert seen == [55, 100]
+        v, g = smp.velocity_response(lambda x: smp.cached_render(fm, 5, 60, 0.5, velocity=x), smp.sample_velocity(5))
+        assert np.interp(55, v, g) == pytest.approx(1.0)              # gains are relative to the sampling velocity
+        assert np.interp(100, v, g) == pytest.approx(100 / 55, rel=0.02)
+    finally:
+        smp.forget_renders()
+    assert smp.sample_velocity(5) == 100                                # forget_renders resets it for the next song

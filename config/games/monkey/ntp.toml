@@ -223,3 +223,11 @@ key = 37
 keys = [0, 39]
 ntp_attack_bytes = 1016
 modes = ["per-song"]      # no room in the shared set; keys 36-39 use Pipe Organ Lo there
+
+# Trial (2026-11-29): each sound sampled at its median velocity in the song, not 100 (MIDI Synth's
+# R4a, promoted there the same day: MI1 plays mostly at 48-80, where the MT-32 is darker and its
+# envelopes and partial balance differ). docsim2's references are rendered at the same velocity;
+# levels stay true (each sample's velocity gains are relative to the velocity it was rendered at).
+[modes.vel-per-song]
+base = "inst-per-song"
+median_velocity = true

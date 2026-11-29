@@ -876,6 +876,39 @@ The other 9 songs' MODs are byte for byte `inst-per-song`'s. (MI160's and MI162'
 
 Heard 2026-11-29 (the whole trial, not song by song): "I think this is great."
 
+## Sampled at the median velocity (trial `vel-per-song`, MI1, 2026-11-29)
+`median_velocity = true` (`[modes.vel-per-song]` in MI1's `ntp.toml`, based on `inst-per-song`): each melodic program is rendered at its median note-on velocity in the song (`ntpsamples.median_velocities`), not at 100. That covers its samples, docsim2's references and every other render that names no velocity (`cached_render`, `sample_velocity`). It is MIDI Synth's R4a (`rom_median_velocity`, promoted there the same day; plans/midisynth-rom-all.md R4). Why: MI1 plays mostly at 48–80. On the MT-32 the TVF cutoff, the TVA's times and the partials' balance follow velocity, so a note at 60 is darker and shaped differently from a sample taken at 100.
+- **Levels stay true.** A sample's velocity gains (`vel_g`) are measured relative to the velocity it was rendered at (`velocity_response(ref_vel=...)`), so `level` × the gain is still each note's MT-32 peak. The CC7 curve stays measured at 100. Drums and Ice Rain's layer are left as they were: the rhythm part isn't a program, and the layer renders each note at its own velocity already.
+- **The cache** (`build/cache/docsim2.json`, `docsim.json`) names such a sound with `@v` and the velocity (`ntpmod.doc_key`).
+- **The velocities** (MI1, per program and song, in the build log's `sampled at median velocities` line): 29 to 100, most between 48 and 91.
+
+**Measured** (2026-11-29). The two builds' own docsim2 scores can't be compared: their references differ. The evaluation-only setting `median_velocity = "refs"` keeps the samples at 100 and moves only docsim2's references to the median velocity. Each zone was then scored at the same loop size (the build log's `loop sizes` line) against those same references, the samples at 100 against the samples at the median. Over 458 zone-and-size pairs in 16 songs: median −0.1 dB, 84 more than 1 dB closer to Munt, 11 more than 1 dB further.
+
+| sound | pairs | median change | closer / further by > 1 dB |
+|---|---|---|---|
+| Trombone | 22 | −4.9 dB | 12 / 0 |
+| Syn Brass4 | 8 | −4.1 | 8 / 0 |
+| French Horn | 16 | −3.5 | 15 / 0 |
+| Panpipes | 27 | −1.5 | 19 / 1 |
+| Fantasy | 3 | −1.0 | 1 / 1 |
+| Strings | 11 | −0.7 | 4 / 0 |
+| Trombone 1 | 8 | −0.7 | 3 / 0 |
+| Elec Organ, Pipe Organ, Vibes, Sax, Elec Bass1 | | 0.0 | 0 / 0 |
+| Taiko | 5 | +0.2 | 1 / 2 |
+| Xylophone | 4 | +0.4 | 0 / 1 |
+
+So it's the brass that changes: a softer note on the MT-32 is a duller, rounder brass than a sample struck at 100 makes it. Those references are at each sound's median velocity, not at each note's own, so the notes far from the median aren't measured.
+
+**Everything else:** notes and drops unchanged. Steals MI152 0 → 5, the rest unchanged. Tracks MI150 17 → 18, MI152 18 → 17. DOC pages over the 16 songs 3680 → 3624. **Cost on the IIgs:** `Cxx` cells within ±8 % per song (MI167 2590 → 2400, MI150 2967 → 3025), all on tick 0, and the same tracks bar one in MI150. So the playback cost is about the same; not measured in GSSquared.
+
+**To listen to** (`VEL.PER.SONG` against `INST.PER.SONG` on `MI.NTP.PO`, or the previews in `build/monkey/ntp/<variant>/wav/`):
+- MI150 and MI151 (Trombone);
+- MI165 (Syn Brass4, Trombone);
+- MI167 and MI168 (French Horn);
+- MI151, MI152 or MI160 (Panpipes).
+
+Not heard yet.
+
 ## Build options: tradeoffs (2026-11-08)
 What each option buys and costs, as measured. **Playback CPU on the IIgs is one of the costs** (rule since 2026-11-17): an option that adds per-tick work (a higher tick rate, more tracks, effects that run every tick) says what it adds, measured or marked unmeasured, and is measured before promotion. Sizes are totals over all 16 songs. Pattern data is 256 B per track per 64-row pattern, so allocation options change it through the track count; sample options change the sample data. Where a cost hasn't been measured, the entry says so.
 
@@ -1067,6 +1100,21 @@ User report (MI2 177, DOC renders): "The pitches on M2177 are wildly off … ver
 | MI2, all 97 songs, zone-aware pricing | 28 | 1 | ReggaeBass 33 (M2222), Acou Bass2 29 (M2115), Pizzicato 21 (M2212) → Shakuhachi 21 (M2154); over 10 cents 557 → 364; build time 396 → 380 s |
 
 MI1's notes more than 10 cents off: 341 → 85. *Open:* Atlantis 1's Triangle (keys 26–83 from keys 27 and 38) scores −90 to −100 dB in the pitch measure, so that measure isn't comparing it; possibly the MT-32's Triangle doesn't follow the key, which would make any transposition wrong. *Not yet measured:* the rest of MI2 and Fate of Atlantis (a log check of their shipped plans found mistuned loop zones in MI2 154, 177 and Atlantis 1, 147; one-shots weren't covered by it). *Heard* (2026-11-17, DOC renders): MI2 177 before the fix, ReggaeBass 25–35 cents flat through the opening, "wildly off … very evident in the first 7 seconds"; MI1 152, 150, 151 and 161 before and after (Marimba 27–28 cents on 6–16 high notes → at most 13; Elec Organ 58 notes about 13 cents → none over 10): "almost imperceptible". A whole bass line far off is plain; a few notes near the limit, or many at 10–15 cents, in a full mix are not.
+
+### The ROM's pitch per key (a check, 2026-11-29; no build change)
+NTP transposes a zone's sample in equal-tempered semitones (period table plus the sample's finetune). The MT-32 doesn't quite: the LA32 truncates a PCM partial's step to 8 fraction bits, so its pitch per key wanders off equal temperament, flat at the slow steps (docs/mt32-rom.md; MIDI Synth's R0 check, docs/iigs-midisynth.md "ROM checks"). `tools/ntp_rom_pitch.py` compares each PCM partial's LA32 pitch at every played key with an equal-tempered transposition from the nearest zone's sampled key. Zones are taken from the MOD's sample names, and only partials that track the key a semitone a step are counted (wave 54's breaths and Ice Rain's glide are left out). Over MI1's `inst-per-song` (cents, weighted by notes): 8082 notes of PCM partials, 1881 more than 5 c off, 511 more than 10 c. The period table's own error comes on top (the build's "tuning" line).
+
+| sound | partial | zones | notes | median | p90 | worst |
+|---|---|---|---|---|---|---|
+| Xylophone | p1, PCM 34 | 1 | 494 | 8.4 | 15.4 | +28.4 (key 62, MI160) |
+| Trombone 2 | p1, PCM 23 | 3 | 243 | 1.9 | 15.6 | −21.5 (key 58, MI150) |
+| Fretless 2 | p1, PCM 36 | 3 | 106 | 1.9 | 13.2 | −19.4 (key 32, MI162) |
+| Pipe Org 2 | p2, PCM 50 | 1 | 195 | 5.3 | 12.9 | +26.9 (key 36, MI153) |
+| Marimba | p3, PCM 51 | 1–2 | 1349 | 3.9 | 10.9 | +38.9 (key 36, MI150) |
+| Marimba | p1, PCM 32 | 1–2 | 1349 | 4.4 | 9.0 | +16.7 (key 38, MI150) |
+| Elec Org 2 | p1, PCM 22 | 2–3 | 2623 | 0.6 | 3.9 | +19.4 (key 38, MI152) |
+
+Zones already halve most of MIDI Synth's errors, because a zone is sampled nearer the keys it plays (Trombone 2's median falls from 7.8 c in MIDI Synth's one slot to 1.9 c). What's left is in sounds with one zone. The Xylophone is all PCM, so the whole note is off: half its notes are more than 8 c off the MT-32. NTP can't retune a single note cheaply: `E5x` sets the finetune of the whole instrument, and a slide costs a track's ticks. The ways in are the planner's own: count the ROM's pitch in `pitch_plan`'s zone and tuning choice, or offer the Xylophone and Pipe Org 2 a second zone. Not tried; not heard as out of tune.
 
 ### Even zones (trial `per-song-even` / `shared-even`, 2026-11-09; replaced by the hybrid trial and removed)
 **User report:** the sampled keys for the pipe organ are "not super evenly distributed".

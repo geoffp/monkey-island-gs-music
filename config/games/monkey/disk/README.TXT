@@ -11,7 +11,7 @@ The Roland MT-32 soundtrack of The Secret of Monkey Island, sampled
 from the MT-32 and arranged as NinjaTrackerPlus songs for the IIGS's
 Ensoniq DOC. The disk boots into SenseiPlay; the songs are in /SONGS.
 
-/SONGS holds the same {songs} songs built two ways:
+/SONGS holds the same {songs} songs built in several ways:
 
 INST.PER.SONG  Each song carries its own instrument samples, chosen
                for the notes that song plays, with all of the sound
@@ -25,6 +25,11 @@ INST.SHARED    Every song uses one common set of instrument samples,
                still open. The sound RAM is split among the
                instruments of all the songs, so samples are shorter
                and coarser.
+
+VEL.PER.SONG   As INST.PER.SONG, but each instrument is sampled at
+               the loudness the song plays it at, not at a fixed one:
+               the MT-32's tone changes with how hard a note is
+               struck. A trial.
 
 These files' volumes are set for a real IIGS. The real sound chip
 plays quiet volumes far quieter than emulators do, so soft parts

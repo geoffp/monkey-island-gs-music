@@ -45,6 +45,7 @@ from .modfile import mod_file
 from .mt32 import GM_DRUM_NAMES, rhythm_keys
 from .munt import SR, Munt
 from .ntpsamples import (MAX_SAMPLES, PAL, ModSample, best_tuning, build_samples, cached_render, cc7_curve, forget_renders, floor_time,
+                         median_velocities, ref_velocity, sample_velocity, set_sample_velocities,
                          DrumStep, drum_steps, is_steady, loop_problems, loop_summary, ntp_block, ntp_doc_pages, period_tables, rate_summary,
                          build_drum, build_melodic, plan_loops_valued, SHOT, size_label)
 from .ntpsong import RHYTHM, Note, convert_song, ntp_oscillators, plan_tracks, program_of, read_notes, sample_for
@@ -683,9 +684,9 @@ def docsim2_scorer(munt: Munt, cfg: dict, seconds: float = 3.0) -> docsim2.Score
     """Scores built samples against Munt's notes held `seconds`, cached in
     build/cache/docsim2.json (keyed by what is played, like docsim.json)."""
     def render(prog, key):
-        x = cached_render(munt, prog, key, seconds)
+        x = cached_render(munt, prog, key, seconds, velocity=ref_velocity(prog))
         return audio.onset_cut(x)
-    return docsim2.Scorer(render, SR, seconds, munt.cache.parent / "docsim2.json", name=lambda p: doc_key(munt, p),
+    return docsim2.Scorer(render, SR, seconds, munt.cache.parent / "docsim2.json", name=lambda p: doc_key(munt, p, ref=True),
                           mod_weight=cfg.get("docsim2_mod_weight", 1.0),
                           live_weight=cfg.get("docsim2_live_weight", 0.0),
                           vib_weight=cfg.get("docsim2_vib_weight", 0.0),
@@ -1316,6 +1317,11 @@ def _build_song_quiet(job: SongJob) -> tuple[object, str | None]:
     if shared:
         samples, programs, drums = shared
     else:
+        if cfg.get("median_velocity"):
+            # each sound sampled (and docsim2's references rendered) at its median velocity here
+            vels = median_velocities(song.notes, song.programs, RHYTHM)
+            set_sample_velocities(vels, refs_only=cfg["median_velocity"] == "refs")
+            print(f"{name}: sampled at median velocities " + " ".join(f"p{p}:{v}" for p, v in sorted(vels.items())))
         layer_pages = sum(ntp_block(la.nbytes) for la in layers) // 256    # the layers' loops, planned around
         samples, programs, drums = sample_set(spec, cfg, [(song.notes, song.programs)], last_page - layer_pages,
                                               tables, munt, log=lambda line: print(f"{name}{line}"))
@@ -1388,11 +1394,15 @@ def tuning_report(samples: list[ModSample], played: dict, tables, over: float = 
             + ", ".join(f"{k} {v:.0f}" for k, v in sorted(worst.items(), key=lambda kv: -kv[1])))
 
 
-def doc_key(munt: Munt, program: int) -> int | str:
+def doc_key(munt: Munt, program: int, ref: bool = False) -> int | str:
     """The DOC measure cache's name for a sound: its preset number (as it always was), or
     what the MT-32 plays (munt.sound_tag) for a custom timbre, a game with a driver set-up or
-    dry renders (`dry_render`: the tag ends -dry)."""
-    return program if program < 128 and not munt.setup and not munt.dry else munt.sound_tag(program)
+    dry renders (`dry_render`: the tag ends -dry), with `@v` and the velocity when it isn't
+    rendered at 100 (`median_velocity`)."""
+    key = program if program < 128 and not munt.setup and not munt.dry else munt.sound_tag(program)
+    v, r = sample_velocity(program), ref_velocity(program) if ref else sample_velocity(program)
+    tag = "" if v == 100 else f"@v{v}"              # sampled at its median velocity (`median_velocity`)
+    return key if not tag and r == v else f"{key}{tag}" + (f"@r{r}" if r != v else "")
 
 
 def _same_id(sid: str, want: str) -> bool:
