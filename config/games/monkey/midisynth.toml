@@ -63,6 +63,23 @@ rom_quiet_layers = true
 rom_key_zones = true
 folder = "Hybrid.Real"
 
+[profiles.rom-loop-layers]  # trial (plans/midisynth-rom-all.md R1b, 2026-11-28): hybrid-real, but a sound with a whole
+per_song = "hybrid"         # ROM loop stays pairs on one side instead of `single` (msbank.hybrid_parts loop_layers):
+rom_attacks = true          # generator 1 the render without that partial, generator 2 the ROM loop. MI1: MI160's
+thin = true                 # Fantasy, p3 wave 51. Loses the in-between pan.
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+folder = "Rom.LoopLayers"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

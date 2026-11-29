@@ -103,6 +103,33 @@ def test_hybrid_parts_picks_the_design_per_sound(monkeypatch):
     assert run(False, [-15.0, 3.0]) == (pairs, True)         # lopsided with a ROM attack: pairs, one side
 
 
+def test_rom_loop_layers_keeps_a_sound_with_a_whole_rom_loop_pairs(monkeypatch):
+    from types import SimpleNamespace as NS
+    from migs import msbank
+    w, c = NS(name="Fantasy 2"), NS(name="Fantasy 1 cycle")
+    pairs = [msbank.Part(0b0011, NS(attack=NS(name="Fantasy 1 attack"), loop=c)),
+             msbank.Part(0b0100, NS(attack=w, loop=w, rom_partials=(2, 2)))]   # a whole ROM loop: its attack is its loop
+    single = [msbank.Part(0b0111, None)]
+    monkeypatch.setattr(msbank, "sample_parts", lambda m, design, *a, **k: pairs if design == "pairs" else single)
+    monkeypatch.setattr(msbank.mt32rom.Timbre, "unpack", staticmethod(lambda b: None))
+    monkeypatch.setattr(msbank, "beats", lambda t, ps, k: False)
+    ctrl = NS(timbre_bytes=lambda p: b"")
+    m = {"program": 104, "key": 69, "name": "Fantasy", "slot": 7}
+    q = lambda *a: None
+
+    def run(**k):
+        it = iter([-14.4, 1.2])                          # MI160's Fantasy: gen 2 alone is odd
+        monkeypatch.setattr(msbank, "alone_db", lambda *a: next(it))
+        return msbank.hybrid_parts(m, ctrl, None, 2.0, q, **k)
+    assert run() == (single, False)                      # hybrid-real: lopsided, so single
+    glide = [0.0]
+    monkeypatch.setattr(msbank.msrompcm, "glide_cents", lambda tb, i, k, h, c: glide[0] if i == 2 else 1e9)
+    assert run(loop_layers=True) == (pairs, True)        # the trial: pairs, one side
+    glide[0] = 816.5                                     # MI162's Ice Rain: the loop would freeze its glide
+    assert run(loop_layers=True) == (single, False)
+    assert msbank.is_whole_loop(pairs[1]) and not msbank.is_whole_loop(pairs[0])
+
+
 def test_a_low_loop_is_widened_to_the_doc_rate_and_keeps_its_wave():
     import numpy as np
     from migs.docram import Wave, to_doc

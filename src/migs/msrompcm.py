@@ -163,6 +163,20 @@ def rom_loop(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, pcm: np
                    rom_partials=(s.rom_partials[0], q.index))
 
 
+GLIDE_FROM_S = 0.05         # glide_cents: the pitch's span is measured from this far into the note
+
+
+def glide_cents(tb: bytes, index: int, key: int, hold: float, ctrl: mt32rom.ControlRom) -> float:
+    """How far partial `index` of timbre `tb` glides at `key` (cents, the TVP's pitch span from
+    GLIDE_FROM_S to `hold`). A loop plays one pitch, so it freezes a glide: MI162's Ice Rain p3
+    (PCM 106, pitch envelope depth 8) spans 816.5 c at key 90, 4234 -> 2641 Hz as
+    docs/ninjatrackerplus.md has it; Fantasy's and Marimba's p3 (wave 51) 0 c."""
+    w = ctrl.pcm_table()[mt32rom.Timbre.unpack(tb).partials[index].wave]
+    pitch, _ = la32pcm.tvp_pitch(la32pcm.partial_bytes(tb, index), key, 100, w, None, int(hold * SR))
+    p = pitch[int(GLIDE_FROM_S * SR):]
+    return float(p.max() - p.min()) * 1200 / 4096 if len(p) else 0.0
+
+
 def _whole_loop(m: dict, s, q, w, wave: np.ndarray, step: float, f_nom: float, top_key: int, k_nom: int,
                 corr: float, log=print):
     """rom_loop's `whole` case: `s` playing the whole ROM loop `wave` from the note-on."""

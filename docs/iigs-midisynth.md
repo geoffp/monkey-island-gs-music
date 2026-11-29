@@ -806,6 +806,25 @@ R3 of plans/midisynth-rom-all.md, with the pitch finding of "ROM checks" above f
 - *On the IIgs:* nothing new per tick. At each note-on MIDI Synth scans a generator's wavelists for the first TopKey above the key, now up to 8 compares instead of 1. That's unmeasured, and small next to the note-on's oscillator writes.
 - **Heard 2026-11-25** in GSSquared: as good or better, a small difference (expected: most notes move under 1.5 dB and a few cents; the big moves are on a few extreme notes).
 
+## Whole ROM loops in their own generator (`rom_loop_layers`: trial profile `rom-loop-layers`, folder `Rom.LoopLayers`, 2026-11-28)
+This is R1b of plans/midisynth-rom-all.md, its last sound. The design per sound (`msbank.hybrid_parts`) turned MI160's Fantasy into `single`: the whole sound in generator 1, copied to generator 2 so it pans 0.71 left as the MT-32 does. That was because its generator 2 alone is odd (−14.4 dB and +1.2 dB alone; `ODD_ALONE_DB`). So the whole wave 51 loop that `rom_whole_loops` builds for its partial 3 was thrown away. A ROM attack or one-shot already keeps a lopsided sound as pairs on one side. `rom_loop_layers` lets a whole ROM loop (`msbank.is_whole_loop`: its attack is its loop) do the same.
+- **Fantasy, MI160:**
+  - generator 1 plays partials 1–2 (the two slow synth partials, rendered without partial 3);
+  - generator 2 plays partial 3, wave 51 whole: 8192 B, 5.798 loops/s at key 69, with ROM envelope A127/31 D100/21 49/22 S18/2;
+  - partial 4 is left out (more than 30 dB down, `QUIET_PART`), where `single` rendered all four;
+  - key zones now tune generator 2 by the LA32's step per key: +2.5 c at keys up to 66, +7.4 c at 67–68, +3.0 c at 69–71, +0.4 c at 72–73 and +16.2 c at 74 and up.
+- **Refused: a loop whose partial glides,** because a loop plays one pitch. `msrompcm.glide_cents` takes the span of the TVP's pitch from 50 ms to the hold. The rule takes the loop only up to `GLIDE_CENTS` (10 c). MI162's Ice Rain p3 (PCM 106, pitch envelope depth 8) spans 816.5 c at key 90. That's the 4234 → 2641 Hz glide of docs/ninjatrackerplus.md "Layered sounds". Built without this check, Ice Rain was the one other sound taken, and it gained nothing (docsim2 over the whole note −2.44 → −2.50 dB, the first 0.3 s −16.39 → −15.80). It also cost 16 pages (MI162 219 → 235 of 238) and 5 s more cut by the thinner, so it stays `single`. Fantasy's and Marimba's wave 51 glide 0 c.
+- **Scores** (`msbank.score_db` against dry Munt at keys 67, 69 and 71; lower is closer), `single` → trial:
+  - whole note −2.40 → −3.14 dB;
+  - first 0.3 s −14.42 → −13.18 dB, a little further off.
+- **Pan:** both generators go left. `msstereo.place` puts a pairs sound with a left share over 2/3 on one side, `together` or not, where `single` played 0.71 left and 0.29 right. That's the trade-off the plan names.
+- **Only MI160 changes.** All other banks, waves and sequences are byte-identical to `hybrid-real`.
+  - DOC RAM 181 → 213 pages of 238: the 8 KB loop.
+  - Thinning: notes dropped 581 → 591, 73.5 → 73.2 s cut.
+- **On the emulated DOC** (`just midisynth-stealcheck 160 "hybrid-real rom-loop-layers"`, GSSquared, 2026-11-28): both play to the end, with 2142 of 2146 and 2131 of 2136 notes matched. Steals (dropped / held / release / cut short), `hybrid-real` → `rom-loop-layers`: 0/1/16/1 → 0/1/13/0. One of the 13 is a Fantasy release (33.25 s, 0.05 s lost). Fantasy's release tails: median 0.09 → 0.06 s (model 0.10).
+- *On the IIgs:* nothing new per tick and the same voices. Generator 2 now plays its own wave instead of generator 1's copy, so the oscillator writes at note-on are the same.
+- **Listen to:** folder `Rom.LoopLayers` against `Hybrid.Real`, MI160. Fantasy enters at 27.5 s and again around 1:25. Is the wave 51 shimmer worth Fantasy sitting fully on the left? Not heard yet.
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

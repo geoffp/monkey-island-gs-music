@@ -372,6 +372,7 @@ def _sample_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, h
     return [p for p in out if p.s.loudness >= loudest * QUIET_PART] or out
 
 
+GLIDE_CENTS = 10.0  # loop_layers: a whole ROM loop whose partial glides more than this stays `single`
 BEAT_CENTS = 50     # partials detuned by less than this (folded to an octave) beat against each other
 
 
@@ -422,13 +423,21 @@ def alone_db(m: dict, mask: int, ctrl: mt32rom.ControlRom, render_note) -> float
 
 def hybrid_parts(m: dict, ctrl: mt32rom.ControlRom, render_note, hold: float, log=print, rom_pcm=None,
                  rom_loops=None, rom_attacks: bool = False, rom_oneshots: bool = False,
-                 whole_loops: bool = False, tails: bool = False, quiet_layers: bool = False) -> tuple[list[Part], bool]:
+                 whole_loops: bool = False, tails: bool = False, quiet_layers: bool = False,
+                 loop_layers: bool = False) -> tuple[list[Part], bool]:
     """Design `hybrid` (trial `pairs-hybrid`): (parts, keep both generators on one side).
     A pairs sound whose generators beat stays pairs, together. One where either generator
     alone is odd (alone_db above ODD_ALONE_DB: lopsided sounds, the quiet generator 14-27 dB
     down) becomes `single` (the whole sound in generator 1, copied to generator 2 by msstereo,
     so it pans as the MT-32 does), unless it has a ROM attack (stays pairs, together). Else
-    split pairs."""
+    split pairs.
+
+    `loop_layers` (`rom_loop_layers`, plans/midisynth-rom-all.md R1b): a whole ROM loop
+    (msrompcm.rom_loop `whole`) counts as a ROM attack, so its sound stays pairs, together,
+    instead of `single`: generator 1 the render without that partial, generator 2 the ROM
+    loop, both on the nearer side (the in-between pan is lost), unless the loop's partial glides
+    more than GLIDE_CENTS (msrompcm.glide_cents): the loop would freeze it. MI1: MI160's Fantasy,
+    p3 wave 51, taken (0 c); MI162's Ice Rain, p3 PCM 106, refused (816.5 c)."""
     pairs = sample_parts(m, "pairs", ctrl, render_note, hold, rom_pcm, log, rom_loops, rom_attacks, rom_oneshots,
                          whole_loops, tails, quiet_layers)
     if len(pairs) != 2 or m["program"] >= 128:
@@ -444,20 +453,35 @@ def hybrid_parts(m: dict, ctrl: mt32rom.ControlRom, render_note, hold: float, lo
     if any(p.osc in (msrompcm.OSC_BOTH, OSC_ONESHOT) for p in pairs):
         log(f"    {m['name']:<12} hybrid: pairs with a ROM attack, together ({got})")
         return pairs, True
+    if loop_layers:
+        tb = ctrl.timbre_bytes(m["program"])
+        for p in pairs:
+            if not is_whole_loop(p):
+                continue
+            glide = msrompcm.glide_cents(tb, p.s.rom_partials[0], m["key"], hold, ctrl)
+            if glide <= GLIDE_CENTS:
+                log(f"    {m['name']:<12} hybrid: pairs with a whole ROM loop, together ({got}; it glides {glide:.1f} c)")
+                return pairs, True
+            log(f"    {m['name']:<12} hybrid: whole ROM loop refused: its partial glides {glide:.1f} c, the loop can't")
     log(f"    {m['name']:<12} hybrid: single ({got})")
     return sample_parts(m, "single", ctrl, render_note, hold, rom_pcm, log), False
+
+
+def is_whole_loop(p: Part) -> bool:
+    """Does `p` play a whole ROM loop (msrompcm.rom_loop `whole`: its attack is its loop)?"""
+    return p.s.attack.name == p.s.loop.name
 
 
 def choose_parts(m: dict, design: str, ctrl: mt32rom.ControlRom, render_note, hold: float,
                  log=print, rom_pcm=None, rom_loops=None, rom_attacks: bool = False,
                  together: set | None = None, rom_oneshots: bool = False, whole_loops: bool = False,
-                 tails: bool = False, quiet_layers: bool = False) -> list[Part]:
+                 tails: bool = False, quiet_layers: bool = False, loop_layers: bool = False) -> list[Part]:
     """The parts for a slot: the design's, or for `best` whichever of single and pairs scores
     closer to Munt (score_db), or for `hybrid` hybrid_parts' (the slot added to `together` when
     its generators must share a side)."""
     if design == "hybrid":
         parts, one_side = hybrid_parts(m, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks, rom_oneshots,
-                                       whole_loops, tails, quiet_layers)
+                                       whole_loops, tails, quiet_layers, loop_layers)
         if one_side and together is not None:
             together.add(m["slot"])
         return parts
@@ -639,7 +663,7 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms: Path, cache: Path, log=print,
           rom_pcm=None, stereo_render: dict[int, int] | None = None, detuned: bool = False, dry: bool = False,
           rom_loops=None, rom_attacks: bool = False, rom_oneshots: bool = False, whole_loops: bool = False,
-          tails: bool = False, quiet_layers: bool = False, zoned: bool = False):
+          tails: bool = False, quiet_layers: bool = False, zoned: bool = False, loop_layers: bool = False):
     """(Bank, WaveBank, program -> slot, rhythm key -> [slot, key]); as mt32bank.build, with
     the instrument design chosen. `rom_pcm`: take the envelopes from the ROM (rom_enveloped).
     `stereo_render`: slot -> CC10 of the slots sampled from Munt's stereo render instead
@@ -653,13 +677,14 @@ def build(spec: dict, design: str, ctrl: mt32rom.ControlRom, smf2wav: Path, roms
     parts with no exact short period play the whole ROM loop (msrompcm.rom_loop; needs rom_loops). `tails`: longer tails
     for a generator that ends while another sustains (rom_enveloped; needs rom_pcm). `quiet_layers`:
     a PCM one-shot with only quiet PCM partials beside it plays as a lone one-shot (oneshot_part).
-    `zoned`: each melodic slot in key zones with the ROM's level and pitch per key (key_zones)."""
+    `zoned`: each melodic slot in key zones with the ROM's level and pitch per key (key_zones).
+    `loop_layers` (design `hybrid`): a sound with a whole ROM loop stays pairs, together (hybrid_parts)."""
     render_note = lambda **kw: render(smf2wav, roms, cache, dry=dry, **kw)
     hold = spec.get("hold_seconds", 2.0)
     stereo_render = stereo_render or {}
     together: set[int] = set()
     melodic = {m["slot"]: choose_parts(m, design, ctrl, render_note, hold, log, rom_pcm, rom_loops, rom_attacks, together,
-                                       rom_oneshots, whole_loops, tails, quiet_layers)
+                                       rom_oneshots, whole_loops, tails, quiet_layers, loop_layers)
                for m in spec["melodic"] if m["slot"] not in stereo_render}
     for m in spec["melodic"]:
         if m["slot"] in melodic:
@@ -834,6 +859,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rom-quiet-layers", action="store_true",
                     help="with --rom-oneshots: a PCM one-shot whose other PCM partials are all quiet plays as a lone "
                          "one-shot (msbank.oneshot_part)")
+    ap.add_argument("--rom-loop-layers", action="store_true",
+                    help="design hybrid, with --rom-whole-loops: a sound with a whole ROM loop stays pairs on one side "
+                         "instead of single (msbank.hybrid_parts)")
     ap.add_argument("--spec", type=Path, help="MT-32 sounds (default the game's mt32sounds.toml)")
     ap.add_argument("--smf2wav", type=Path, default=Path("vendor/munt/bin/mt32emu-smf2wav"))
     ap.add_argument("--roms", type=Path, default=Path("original files/mt-32 roms"))
@@ -845,6 +873,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--rom-whole-loops needs --rom-loops")
     if args.rom_quiet_layers and not (args.rom_oneshots and args.rom_envelope):
         ap.error("--rom-quiet-layers needs --rom-oneshots and --rom-envelope")
+    if args.rom_loop_layers and not (args.rom_whole_loops and args.design == "hybrid"):
+        ap.error("--rom-loop-layers needs --rom-whole-loops and --design hybrid")
     if args.rom_tails and not args.rom_envelope:
         ap.error("--rom-tails needs --rom-envelope")
     if args.detuned and not args.stereo_render:
@@ -870,7 +900,8 @@ def main(argv: list[str] | None = None) -> int:
             detuned=args.detuned, dry=args.dry,
             rom_loops=mt32rom.read_pcm(args.roms / "mt32_pcm.rom") if args.rom_loops else None,
             rom_attacks=args.rom_attacks, rom_oneshots=args.rom_oneshots, whole_loops=args.rom_whole_loops,
-            tails=args.rom_tails, quiet_layers=args.rom_quiet_layers, zoned=args.rom_key_zones)
+            tails=args.rom_tails, quiet_layers=args.rom_quiet_layers, zoned=args.rom_key_zones,
+            loop_layers=args.rom_loop_layers)
         if args.thin:
             sharp_kits(bank)
         if args.stereo:
