@@ -817,7 +817,7 @@ Heard in the same renders, not caused by this option (both versions; open):
 ## Layered sounds (MI1's `inst-per-song` since 2026-11-22; trial `layers-per-song` before)
 **Promoted 2026-11-22** after the user heard the trial's MI162 ("Sounds great! Let's accept this trial."): `layers` is in `[modes.inst-per-song]` of MI1's `ntp.toml`, so `shot-per-song` (based on it) layers Ice Rain too, and the trial's mode and disk folder `LAYERS.PER.SONG` are gone. MI2 and Atlantis don't set it: no timbre of theirs has been checked for the pattern. The numbers below are the trial's.
 
-Some MT-32 timbres can't be one NTP sample. Ice Rain (preset 41, MI162) is a decaying SAW/SQU pad (partials 1-2) plus partial 3: ROM PCM wave 106 (the Xylophone's data, looped, 4096 samples) at +31 semitones under a pitch envelope, a "rain" tone gliding 4234 → 2641 Hz over 2 s at key 96. Any loop freezes the glide. A one-shot that holds it costs 54 extra pages (16 KB) or 118 (32 KB), and `shot-per-song`'s planner never bought one in MI162 ("no cheaper upgrades free its pages").
+Some MT-32 timbres can't be one NTP sample. Ice Rain (preset 41, MI162) is a decaying SAW/SQU pad (partials 1-2) plus partial 3: ROM PCM wave 106 (the Xylophone's data, looped, 4096 samples) at +31 semitones under a pitch envelope, a "rain" tone gliding 4234 → 2641 Hz over 2 s at key 96. Any loop freezes the glide. A one-shot that holds it costs 54 extra pages (16 KB) or 118 (32 KB), and `shot-per-song`'s planner didn't buy one in MI162 when this was written ("no cheaper upgrades free its pages"; with the layer it does now: an 8 KB pad one-shot, "Long one-shots" below).
 
 `layers = [{ program, partial, bytes }]` (src/migs/ntplayers.py) plays such a timbre as two notes:
 - **The pad:** the build's Munt renders the program with that partial muted (`ntplayers.layered_munt`: a timbre standing in for the preset, so `Munt.timbre` now answers for presets too). The pad is sampled, priced and planned by docsim2 as the sound itself, references included.
@@ -841,6 +841,38 @@ With Munt's own pad and the DOC's layer the mix scores −11.7 dB, so the pad's 
 - *Cost on the IIgs:* one more track while a layered note sounds, and a slide on every other row of it (NTP's `handle_slide_*`: a pointer add and a frequency write, on ticks 1-2 at speed 3). Unmeasured in GSSquared.
 - **Not done:** the layer's velocity and release come from the render, not modelled separately; songs with a tempo map would place slides by the start tempo's row length (MI162 has none); in a shared set the option does nothing. No other timbre has been checked for the pattern yet (MI2, Atlantis).
 - **Heard 2026-11-22** (GSSquared, MI162 in `LAYERS.PER.SONG` against `INST.PER.SONG` and `SHOT.PER.SONG`), user: "Sounds great!" Promoted the same day.
+
+## Long one-shots (trial `shot-per-song`, MI1, 2026-11-17; written up 2026-11-29)
+`long_shots = true` (`[modes.shot-per-song]` in MI1's `ntp.toml`, based on `inst-per-song`; added in `e73ad04`): the loop planner may buy a decaying sound a one-shot of 4–32 KB (`long_shot_max_bytes`) in place of its attack + loop. The shot is cut where the sound stays `long_shot_range_db` (50 dB) below its loudest, may go down to `long_shot_min_rate` (6 kHz) where the usual floor is `min_rate`, and is stored flat: its decay is played by `Cxx` rows (`ntpsong.write_envelope`, `shot_env`), so 8-bit steps don't eat the tail. docsim2 prices it with 0.15 s blocks through the decay (`docsim2_fine_weight = 1.0`). A purchase that doesn't fit may displace another (`singles_give_way`).
+
+**What it bought (build of 2026-11-28, against `inst-per-song`; docsim2 dB, lower is closer to Munt):**
+
+| song | sound | loop → shot | docsim2 | rate | DOC pages |
+|---|---|---|---|---|---|
+| MI150 | Marimba | 512 B → 32 KB | +10.2 → +7.5 | 9.2 → 8.0 kHz | 100 → 218 |
+| MI152 | Marimba | 512 B → 8 KB | +10.3 → +8.7 | 12.4 → 6.3 kHz | 216 → 238 |
+| MI154 | Marimba | 512 B → 8 KB | +9.6 → +8.7 | 18.5 → 6.3 kHz | 206 → 228 |
+| MI158 | Marimba | 512 B → 16 KB | +9.0 → +8.5 | 18.5 → 6.3 kHz | 218 → 240 |
+| MI160 | Xylophone | 512 B → 4 KB | +6.6 → +0.2 | 9.6 → 10.5 kHz | 232 → 240 |
+| MI162 | Xylophone | 512 B → 4 KB | +2.5 → +0.3 | 9.6 → 10.5 kHz | 214 → 228 |
+| MI162 | Ice Rain (the pad; its layer as before) | 512 B → 8 KB | +7.6 → +5.1 | 21.3 → 6.3 kHz | (same song) |
+| MI166 | Acou Bass 36 | 512 B → 16 KB | +1.2 → +0.1 | 16.7 → 6.3 kHz | 92 → 222 |
+| MI166 | Marimba | 512 B → 16 KB | +8.7 → +3.9 | 11.0 → 6.3 kHz | |
+| MI166 | Taiko | 512 B → 8 KB | +24.8 → +10.2 | 16.7 → 6.3 kHz | |
+
+The other 9 songs' MODs are byte for byte `inst-per-song`'s. (MI160's and MI162's Xylophone was already a short one-shot in `inst-per-song`; "loop" there is the planner's 512 B candidate.) What the shots displaced: MI158's Elec Organ 59 loop 16 → 8 KB (−3.3 → −2.9 dB), MI162's BottleBlow 64 loop 8 → 4 KB (−17.7 → −17.4 dB). Notes, steals and timing are unchanged except MI152 (steals 4 → 0) and MI160 (drops 1 → 2).
+
+**The doubt:** most shots sit at 6.3 kHz, the floor the option allows, where the loops played at 11–18.5 kHz. That is a 3.2 kHz band limit on Marimba, bass and Taiko. docsim2 rates the whole decay above the brightness the low rate loses; only listening can say which matters.
+
+**Cost on the IIgs.** The DOC plays a long shot like any sample, so the CPU cost comes from tracks and rows. `Cxx` cells per song: within ±5 % (MI160 8758 → 8970, MI162 2998 → 3143, the rest ±1 %), all on tick 0. Tracks rise where a long shot holds its track longer: MI150 14 → 17, MI166 10 → 12, MI152 17 → 18, the rest unchanged. By the tick model in "Release slides" (cycles ∝ tracks), that's +21 % player cycles in MI150, +20 % in MI166 and +6 % in MI152. Those songs are far from the busiest: MI160 (18 tracks) and MI162 (20) are unchanged, so the peak doesn't rise. Modelled, not measured in GSSquared. `.NTP` sizes rise with the samples (MI150 +118 pages, about 30 KB).
+
+**To listen to** (`SHOT.PER.SONG` against `INST.PER.SONG` on `MI.NTP.PO`, or the `wav/` previews of the two variants):
+- MI166: Taiko, Marimba and the bass together, the largest modelled gain;
+- MI150: Marimba as a 32 KB shot;
+- MI162: Ice Rain's pad (with its layer) and the Xylophone;
+- MI152 or MI158: Marimba at 6.3 kHz, where the loop played at 12–18.5 kHz. Listen for a duller tone.
+
+Not heard yet.
 
 ## Build options: tradeoffs (2026-11-08)
 What each option buys and costs, as measured. **Playback CPU on the IIgs is one of the costs** (rule since 2026-11-17): an option that adds per-tick work (a higher tick rate, more tracks, effects that run every tick) says what it adds, measured or marked unmeasured, and is measured before promotion. Sizes are totals over all 16 songs. Pattern data is 256 B per track per 64-row pattern, so allocation options change it through the track count; sample options change the sample data. Where a cost hasn't been measured, the entry says so.
