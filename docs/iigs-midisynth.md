@@ -860,6 +860,17 @@ Promoted 2026-11-29 from the trial profile `rom-median-velocity` (folder `Rom.Me
 - **Not run:** the DOC steal check (nothing about the voices changed).
 - **Next:** R4b, slot copies for what is left (mainly Marimba and Pipe Org 2, by key), is set aside (the user, 2026-11-29). NTP may gain the same way (`plans/backlog.md`).
 
+## Two notes in one voice (`share_layers`, `share_chords`, `drop_doubled`: in `hybrid-real` since 2026-11-29)
+Promoted 2026-11-29 from the trial profile `share-all` (folder `Share.All`, gone now, with the single-switch trials `share-layers`, `share-chords` and `drop-doubled`): `plans/midisynth-polyphony.md` (the per-song table and the full rules). The user: "I like share.all! Let's make it the default."
+- **Why.** Each of MIDI Synth's 7 voices has two generators, and each oscillator its own tuning (ERS 14-23), so a sound that fits in one generator leaves room for a second note. MI160 lost 591 of its 2727 notes to the thinner; 161 times its Xylophone and Panpipes start the same note together, and its organ plays three-note chords.
+- **What it does** (src/migs/msshare.py, msthin):
+  - `share_layers`: two parts' notes struck together (within 20 ms, similar lengths) play on one new slot, generator 1 the first part's sound, generator 2 the second's, tuned to their interval; `share_chords`: two notes of one part's chord the same way. Only while at least 7 notes are held; slots with pitch bends or sustain are left out. A kind (slot, slot, interval) needs 8 pairs and a free slot; 24 if a two-generator sound needs its `single` design sampled for it (DOC RAM). Pairs more than 3 dB off their kind's median balance stay apart.
+  - each generator panned to its sound's side; a pair ends at the later note-off, with the louder note's velocity;
+  - `drop_doubled` (msthin rule D): a note whose pitch class others already sound gives way first.
+- **Changes** (notes lost to thinning, a shared note counting two): MI160 591 → 373, MI162 200 → 136, MI168 73 → 45, MI163 60 → 33, MI152 50 → 31, MI150 80 → 63, MI159 17 → 7, MI161 24 → 14, MI167 33 → 23, MI165 49 → 44; 1220 → 809 over the 16 songs. DOC RAM up where a single form was sampled: MI160 213 → 232 pages, MI163 165 → 192.
+- **Known costs:** a shared organ note loses its pair's beating; in MI160 the Xylophone sits about 2 dB lower under the Panpipes than apart. Not yet checked: MI160's organ+bass and organ+Marimba slots' pitch (an offline f0 estimate read −40 and −11.9 semitones against −16 and 0, likely the organ's harmonics).
+- *On the IIgs:* fewer notes and voices for the same work per voice; unmeasured. The DOC steal check wasn't run.
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

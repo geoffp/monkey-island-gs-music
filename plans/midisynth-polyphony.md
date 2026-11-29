@@ -54,7 +54,13 @@ Shared by 1 and 3 (msshare):
 None expected: fewer notes and voices, the same work per voice; unmeasured. DOC RAM: single forms only (MI160:
 213 -> 232 pages of 238).
 
-## Results (built 2026-11-29; not heard yet)
+## Verdict
+
+Promoted 2026-11-29: the user, "I like share.all! Let's make it the default." `hybrid-real` now has all three
+switches; the single-switch trials are gone (heard only as part of `share-all`). Open: MI160's organ+bass and
+organ+Marimba pitch check (below).
+
+## Results (built 2026-11-29, before the verdict)
 
 `hybrid-real` is byte for byte unchanged. Notes lost to thinning per song (a shared note counts as two kept), and
 DOC pages:

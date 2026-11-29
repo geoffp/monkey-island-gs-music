@@ -50,7 +50,10 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # single, msbank.hybrid_parts: MI160's Fantasy; promoted 2026-11-28, "a neutral change; if it's conceptually more
 # accurate, let's keep it"), rom-median-velocity (each sound rendered and enveloped at its median velocity in
 # the song, its level kept at velocity 100's, msbank.at_velocity: R4a; promoted 2026-11-29, "159 sounds much better
-# now!", "165 also improved", "it's a keeper").
+# now!", "165 also improved", "it's a keeper"), share-all (two notes struck together share one voice when the song is
+# busy: two parts', share_layers, or one part's chord, share_chords, src/migs/msshare.py; and the thinner lets a doubled
+# pitch class give way first, drop_doubled, msthin rule D; plans/midisynth-polyphony.md: promoted 2026-11-29, "I like
+# share.all!"; share-layers, share-chords and drop-doubled, each alone, retired with it).
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -67,89 +70,10 @@ rom_quiet_layers = true
 rom_key_zones = true
 rom_loop_layers = true
 rom_median_velocity = true
+share_layers = true
+share_chords = true
+drop_doubled = true
 folder = "Hybrid.Real"
-
-# Trials (2026-11-29, plans/midisynth-polyphony.md): hybrid-real plus one way to get voices back each, and all
-# three together. share_layers: two parts' notes struck together share one voice, one generator each (msshare.py);
-# share_chords: two notes of one part's chord share one voice; drop_doubled: the thinner lets a note whose pitch
-# class others already sound give way first (msthin rule D). Not heard yet.
-[profiles.share-layers]
-per_song = "hybrid"
-rom_attacks = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
-rom_loop_layers = true
-rom_median_velocity = true
-share_layers = true
-folder = "Share.Layers"
-
-[profiles.share-chords]
-per_song = "hybrid"
-rom_attacks = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
-rom_loop_layers = true
-rom_median_velocity = true
-share_chords = true
-folder = "Share.Chords"
-
-[profiles.drop-doubled]
-per_song = "hybrid"
-rom_attacks = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
-rom_loop_layers = true
-rom_median_velocity = true
-drop_doubled = true
-folder = "Drop.Doubled"
-
-[profiles.share-all]
-per_song = "hybrid"
-rom_attacks = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
-rom_loop_layers = true
-rom_median_velocity = true
-share_layers = true
-share_chords = true
-drop_doubled = true
-folder = "Share.All"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
