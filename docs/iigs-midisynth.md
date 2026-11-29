@@ -840,6 +840,26 @@ This is R1b of plans/midisynth-rom-all.md, its last sound. The design per sound 
 - **Listen to:** folder `Rom.LoopLayers` against `Hybrid.Real`, MI160, at the phrases above. Is the wave 51 shimmer worth Fantasy sitting fully on the left? The user couldn't pick Fantasy out in the song (2026-11-28), so solo renders were made for a comparison: Munt's channel 7 alone, and each bank's Fantasy through the offline DOC renderer.
 - **Heard 2026-11-28:** neutral, and kept because it's closer to the ROM's design.
 
+## Each sound at its median velocity (`rom_median_velocity`: in `hybrid-real` since 2026-11-29)
+Promoted 2026-11-29 from the trial profile `rom-median-velocity` (folder `Rom.MedianVel`, gone now): `plans/midisynth-rom-all.md` R4a. The user: "159 sounds much better now!", "165 also improved.", "Yeah, it's a keeper."
+- **Why.** The bank sampled every sound at velocity 100: its Munt renders (`munt.render`'s default), its ROM envelopes (`mt32tva.rom_envelope`) and its key zones' levels (`basic_amp`). MI1 plays mostly at velocities 48–80, and on the MT-32 velocity moves more than the level:
+  - the TVA times (`time_velo_sens`: the attack);
+  - each partial's level (`velo_sens`), and so the balance between the generators;
+  - the TVF cutoff, so the brightness of the synth partials. Their loops are Munt renders: the ROM holds only their parameters.
+- **The count that found it** (R4's first step, 2026-11-29). For each pitched note of the 16 songs, the ROM TVA of each partial at the note's key and velocity was compared with the bank's reference. A note counted when an envelope time (attack, fall to −10 dB, fall to −20 dB, held 1.5 s) differed by more than 25% and 10 ms, or when the balance of the timbre's two partial pairs moved more than 2 dB with velocity. Against velocity 100, 2144 of 7915 notes counted. Against each sound's median velocity in its song, 525 did: Marimba 343 (163 by key, 224 by balance), Pipe Org 2 64 (52 by key), Vibe 1 44, Panpipes 35, Fr Horn 1 16, and 13 sounds none. Most of the spread was the reference, not the notes. The TVF's share isn't in the count.
+- **What it does** (`msbank.at_velocity`, `song_spec` `velocity`):
+  - each sound's renders, ROM envelopes (and longer tails) and key-zone levels are made at its median velocity in the song;
+  - its parts' loudness is then scaled back to velocity 100's, by the ratio of two full renders' peak RMS (1024-sample frames). The bank's volumes and `real_levels` take velocity 100 as their reference, so a note's level still comes from its velocity once, and only the sound's shape follows the render's;
+  - drums stay at velocity 100;
+  - it doesn't reach `stereo_render`'s slots, and msbank refuses the combination.
+- **Changes:**
+  - MI160 (generator loudness, gen 1 / gen 2): Marimba 0.024/0.017 → 0.021/0.010 (the wood about 3.6 dB down against the body); BottleBlow's breath one-shot 0.074 → 0.052 (about 3 dB down); Fantasy's gen 2 0.013 → 0.010; Panpipes' ROM attack about 3 dB closer to its loop. The song is raised 6.1 dB by `real_levels` instead of 7.1, and the notes dropped by the thinner are unchanged (591).
+  - MI159: Chorale plays at a median velocity of 29, the furthest from 100 of any sound, so its synth loop is rendered much darker and its envelope has the soft notes' timing. The levels barely moved (the song is raised 4.0 dB instead of 4.1), so what was heard is the tone.
+  - MI165: Shakuhachi (median velocity 73) has its breath one-shot about 2 dB up against its body (gen 1 0.052 → 0.066).
+- *On the IIgs:* nothing new; the bank layout, the notes and the voices are the same.
+- **Not run:** the DOC steal check (nothing about the voices changed).
+- **Next:** R4b, slot copies, only for what is left (mainly Marimba and Pipe Org 2, by key). NTP may gain the same way (`plans/backlog.md`).
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

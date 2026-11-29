@@ -48,7 +48,9 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # key zones a slot with the ROM's level and pitch per key, msbank.key_zones: promoted 2026-11-25, "clearly as good
 # or better"), rom-loop-layers (a sound with a whole ROM loop that doesn't glide stays pairs on one side instead of
 # single, msbank.hybrid_parts: MI160's Fantasy; promoted 2026-11-28, "a neutral change; if it's conceptually more
-# accurate, let's keep it").
+# accurate, let's keep it"), rom-median-velocity (each sound rendered and enveloped at its median velocity in
+# the song, its level kept at velocity 100's, msbank.at_velocity: R4a; promoted 2026-11-29, "159 sounds much better
+# now!", "165 also improved", "it's a keeper").
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -64,25 +66,8 @@ rom_whole_loops = true
 rom_quiet_layers = true
 rom_key_zones = true
 rom_loop_layers = true
-folder = "Hybrid.Real"
-
-[profiles.rom-median-velocity]    # trial (2026-11-29): hybrid-real, but each sound sampled at its median velocity in the song, not 100 (plans/midisynth-rom-all.md R4a)
-per_song = "hybrid"
-rom_attacks = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
-rom_loop_layers = true
 rom_median_velocity = true
-folder = "Rom.MedianVel"
+folder = "Hybrid.Real"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:

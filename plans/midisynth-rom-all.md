@@ -2,16 +2,17 @@
 
 Status: plan, 2026-11-23. The user, after `hybrid-real` won: "Let's form a plan to take and use all of what we can take, starting with what you suggest." It follows plans/midisynth-rom-pcm.md (stages 0–2a done, 2b dropped; its findings and measurements hold, and aren't repeated here) and that plan's "Left after `hybrid-real`" section.
 
-## Resume here (2026-11-28)
+## Resume here (2026-11-29)
 - **In `hybrid-real` now**, each stage heard and promoted by the user:
   - R1 `rom_oneshots`;
   - R2 `rom_tails` + `rom_whole_loops` and `rom_quiet_layers`;
   - R3 `rom_key_zones` (promoted 71e5da5);
   - R1b `rom_loop_layers` (promoted 2026-11-28: "a neutral change; if it's conceptually more accurate, let's keep it").
+  - R4a `rom_median_velocity` (promoted 2026-11-29: "Yeah, it's a keeper.").
 - **R0 is done** (cfbfe5e).
-- **Trial open (2026-11-29): R4a `rom_median_velocity`**, profile `rom-median-velocity`, folder `ROM.MEDIANVEL` on `MI.MS.PO` beside `HYBRID.REAL`, `SHARED.BANK` and `STOCK`. Branch `rom-slot-bands`. Heard 2026-11-29 (the user): "159 sounds much better now!" MI159's Chorale plays at a median velocity of 29, furthest from 100; its levels didn't move (the song raised 4.0 dB instead of 4.1), so the gain is its tone. Then "165 also improved.": Shakuhachi (median velocity 73) has its breath one-shot about 2 dB up against its body (gen 1 0.066 against 0.052). Not promoted yet.
+- **No trial is open.** R4a `rom_median_velocity` was promoted into `hybrid-real` 2026-11-29 ("159 sounds much better now!", "165 also improved.", "Yeah, it's a keeper."; docs/iigs-midisynth.md "Each sound at its median velocity"). `MI.MS.PO` holds `HYBRID.REAL`, `SHARED.BANK` and `STOCK`.
 - **R1b is done.** Fantasy (MI160) plays wave 51 whole in generator 2 (`rom_loop_layers`). Ice Rain is refused because its PCM 106 glides. BottleBlow and Sax 1 came through `rom_quiet_layers`, and Violin 2's bow is inaudible alone.
-- **R4 is split (2026-11-29) after its band count** (section R4 below): R4a, each sound sampled at its median velocity, is the trial above; R4b, slot copies, only for what R4a leaves (mainly Marimba and Pipe Org 2 by key).
+- **R4 is split (2026-11-29) after its band count** (section R4 below): R4a, each sound sampled at its median velocity, is promoted; **next: R4b**, slot copies, only for what R4a leaves (mainly Marimba and Pipe Org 2 by key): recount first against the promoted bank.
 - **Session trailers:** removed 2026-11-28 from every commit on `main` and the branch (189, with `git filter-branch --msg-filter`; trees, authors and dates unchanged; three commit messages that cite other commits remapped to the new IDs; tags v1.1 and v1.2 moved to their rewritten commits, v1.0 unchanged). `midisynth-port` was merged into `main` by fast-forward first. Backups: `backup/origin-main-before-rewrite`, `backup/main-local-before-rewrite`, `backup/midisynth-port-before-trailer-rewrite`, tags `backup/v1.*-before-rewrite`.
 - **GSSquared PR #257** (stereo-hold fix for the pan flips) was merged upstream 2026-11-26. No release has it yet (v1.1.0, 2026-11-20, is the latest), so `fetch-gssquared` stays pinned until one does.
 - **Steal check note:** GSSquared's `state_get` can time out partway through `just midisynth-stealcheck`. If it does, rerun just the missing runs with `uv run midisynth-stealcheck run --only … --only-songs …`, then run `analyse`.
