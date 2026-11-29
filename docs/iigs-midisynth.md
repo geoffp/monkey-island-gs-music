@@ -868,7 +868,7 @@ Promoted 2026-11-29 from the trial profile `share-all` (folder `Share.All`, gone
   - each generator panned to its sound's side; a pair ends at the later note-off, with the louder note's velocity;
   - `drop_doubled` (msthin rule D): a note whose pitch class others already sound gives way first.
 - **Changes** (notes lost to thinning, a shared note counting two): MI160 591 → 373, MI162 200 → 136, MI168 73 → 45, MI163 60 → 33, MI152 50 → 31, MI150 80 → 63, MI159 17 → 7, MI161 24 → 14, MI167 33 → 23, MI165 49 → 44; 1220 → 809 over the 16 songs. DOC RAM up where a single form was sampled: MI160 213 → 232 pages, MI163 165 → 192.
-- **Known costs:** a shared organ note loses its pair's beating; in MI160 the Xylophone sits about 2 dB lower under the Panpipes than apart. Not yet checked: MI160's organ+bass and organ+Marimba slots' pitch (an offline f0 estimate read −40 and −11.9 semitones against −16 and 0, likely the organ's harmonics).
+- **Known costs:** a shared organ note loses its pair's beating; in MI160 the Xylophone sits about 2 dB lower under the Panpipes than apart. MI160's organ+bass and organ+Marimba slots read −40 and −11.9 semitones against −16 and 0 by an offline f0 estimate (likely the organ's harmonics); the user heard nothing out of tune (2026-11-29).
 - *On the IIgs:* fewer notes and voices for the same work per voice; unmeasured. The DOC steal check wasn't run.
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)

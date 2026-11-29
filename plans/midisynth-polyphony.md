@@ -57,8 +57,8 @@ None expected: fewer notes and voices, the same work per voice; unmeasured. DOC 
 ## Verdict
 
 Promoted 2026-11-29: the user, "I like share.all! Let's make it the default." `hybrid-real` now has all three
-switches; the single-switch trials are gone (heard only as part of `share-all`). Open: MI160's organ+bass and
-organ+Marimba pitch check (below).
+switches; the single-switch trials are gone (heard only as part of `share-all`). MI160's organ+bass and organ+Marimba
+slots, which an offline f0 estimate read off-pitch (below): the user heard nothing out of tune (2026-11-29).
 
 ## Results (built 2026-11-29, before the verdict)
 
