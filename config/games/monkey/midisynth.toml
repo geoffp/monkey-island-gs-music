@@ -75,6 +75,31 @@ share_chords = true
 drop_doubled = true
 folder = "Hybrid.Real"
 
+# Trial (2026-11-29, the user: the Panpipes' "whoosh"es in 160 often get cut off): hybrid-real with each ROM
+# envelope's release in three segments following the MT-32's fade to -40 dB (mt32tva.release_tail), not one
+# segment to 0 timed to -20 dB that drops to silence from there. Not heard yet.
+[profiles.rom-release-tails]
+per_song = "hybrid"
+rom_attacks = true
+thin = true
+real_levels = true
+stereo = true
+rom_envelope = true
+dry = true
+rom_loops = true
+rom_oneshots = true
+rom_tails = true
+rom_whole_loops = true
+rom_quiet_layers = true
+rom_key_zones = true
+rom_loop_layers = true
+rom_median_velocity = true
+share_layers = true
+share_chords = true
+drop_doubled = true
+rom_release_tails = true
+folder = "Rom.RelTails"
+
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
 #  0 Drum Kit 1 | 1 Slap Bass | 2 Synth Lead | 3 Marimba | 4 Xylophone | 5 Flute

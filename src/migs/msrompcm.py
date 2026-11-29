@@ -269,7 +269,8 @@ def rom_attack(m: dict, tb: bytes, mask: int, s, ctrl: mt32rom.ControlRom, rende
         return None
     p, q = pair
     key = m["key"]
-    env = bytearray(mt32tva.rom_envelope(tb, 1 << q.index, key, hold, rom_pcm, velocity=m.get("velocity", 100)))
+    env = bytearray(mt32tva.rom_envelope(tb, 1 << q.index, key, hold, rom_pcm, velocity=m.get("velocity", 100),
+                                         release_db=m.get("release_db")))
     if instant:
         # the attack segment instant: the one-shot then needs no boost where the synth partial's
         # attack would start from 0. (A boost by the modelled ramp over-shot on the DOC, whose rise

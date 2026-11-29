@@ -348,16 +348,90 @@ def _seg_cost(c: np.ndarray) -> np.ndarray:
     return np.where(j > i, np.maximum(cost, 0.0), np.inf)
 
 
+def _ramp_curve(start: float, segs: list[tuple[int, int]], t: np.ndarray) -> np.ndarray:
+    """Envelope level at times `t` (s from note-off) through (level, rate) segments from `start`
+    (as midisynth_render.envelope_curve: linear ramps, a rate's time per full scale)."""
+    pts = [(0.0, float(start))]
+    for lvl, rate in segs:
+        tt, v = pts[-1]
+        pts.append((tt + dt.ENVELOPE_RATE_SECONDS[rate] * abs(lvl - v) / 127, float(lvl)))
+    return np.interp(t, [p[0] for p in pts], [p[1] for p in pts], right=0.0)
+
+
+RELEASE_TAIL_MAX_S = 0.3           # release_tail: a fade slower than this ends where it is by then
+END_S = 0.05                       # ... and reaches 0 within this of its last point
+TAIL_EXTRA_S = 0.06                # fit_rom_envelope: a tail lasts at most this past the one-segment release's
+
+
+def _release_end(start: float, segs: list[tuple[int, int]]) -> float:
+    """Seconds from note-off until (level, rate) segments from `start` reach 0."""
+    t, v = 0.0, float(start)
+    for lvl, rate in segs:
+        t += dt.ENVELOPE_RATE_SECONDS[rate] * abs(lvl - v) / 127
+        v = lvl
+    return t
+
+
+def release_tail(rc: np.ndarray, level_off: int, floor_db: float, fs: int = SR, max_s: float = RELEASE_TAIL_MAX_S
+                 ) -> tuple[tuple[int, int], tuple[int, int], int]:
+    """The three release segments (release1, release2, release3's rate) that follow the
+    contour `rc` after note-off (linear, rc[0] at note-off sounding at `level_off`) down to
+    `floor_db` below it, or for at most `max_s` (a slow fade, such as Marimba's ring, ends where it
+    has got to by then, so voices free about as soon as before): the breakpoints' levels where the contour crosses two thresholds,
+    chosen for the least mean dB error over the fade (floored 6 dB under `floor_db`).
+    Trial `rom_release_tails` (docs/iigs-midisynth.md "Release tails")."""
+    g = max(1, int(GRID * fs))
+    c = rc[::g] / (float(rc[0]) or 1.0)
+    db = 20 * np.log10(np.maximum(c, 1e-9))
+    gone = np.nonzero(db < floor_db)[0]
+    n = min(int(gone[0]) if len(gone) else len(c) - 1, int(max_s / GRID))
+    floor_db = max(floor_db, float(db[n]))
+    if n < 2:
+        return (0, 31), (0, 31), 31
+    t = np.arange(n + 20) * g / fs
+    want = np.maximum(db[:n + 20] if len(db) >= n + 20 else np.pad(db, (0, n + 20 - len(db)), constant_values=-120),
+                      floor_db - 6)
+    cross = lambda d: int(np.argmax(db[:n + 1] < d)) if np.any(db[:n + 1] < d) else n
+    best = None
+    for d1 in range(-2, int(floor_db), -2):
+        for d2 in range(d1 - 2, int(floor_db), -2):
+            i1, i2 = cross(d1), cross(d2)
+            l1, l2 = round(level_off * 10 ** (d1 / 20)), round(level_off * 10 ** (d2 / 20))
+            if not (level_off > l1 > l2 >= 1) or not (0 < i1 < i2 < n):
+                continue
+            # the last segment passes the floor at t[n] (to 0 no later than END_S after it)
+            last = (t[n] - t[i2]) * l2 / max(l2 - level_off * 10 ** (floor_db / 20), 1e-3)
+            segs = [(l1, dt.segment_rate(level_off, l1, t[i1])),
+                    (l2, dt.segment_rate(l1, l2, t[i2] - t[i1])),
+                    (0, dt.segment_rate(l2, 0, min(last, t[n] + END_S - t[i2])))]
+            if max(_release_end(level_off, segs), _release_end(127, segs)) > t[n] + 2 * END_S:
+                continue                    # too long, from its level or from a note released at its peak
+            got = 20 * np.log10(np.maximum(_ramp_curve(level_off, segs, t) / level_off, 1e-9))
+            err = float(np.mean(np.abs(np.maximum(got, floor_db - 6) - want)))
+            if best is None or err < best[0]:
+                best = (err, segs)
+    if best is None:
+        return (0, max(MIN_RELEASE_RATE, dt.segment_rate(level_off, 0, t[n]))), (0, 31), 31
+    (a, b, (_, c3)) = best[1]
+    return a, b, c3
+
+
 def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor: int = 12,
                      audible: float = 0.1, min_release_rate: int = MIN_RELEASE_RATE,
-                     velocity_gain: int = 4, release: tuple[np.ndarray, float] | None = None) -> bytes:
+                     velocity_gain: int = 4, release: tuple[np.ndarray, float] | None = None,
+                     release_db: float | None = None) -> bytes:
     """A MIDI Synth EnvelopeRec for a linear loudness contour (curve at fs; note-off at `hold`):
     attack to within ATTACK_TOP of the peak, then the three decay segments whose breakpoints (on a 5 ms grid)
     follow the contour with the least squared error, ending at the sustain level. As
     mt32bank.fit_envelope: a sustain below `sustain_floor` makes the sound end (level 0) where
     it falls below `audible` of its peak, and the release is a single segment to 0 timed to the
     -20 dB point after note-off, no slower than `min_release_rate`. `release`: (contour, its
-    note-off in s) to time the release on instead, for a sound already silent at `hold`."""
+    note-off in s) to time the release on instead, for a sound already silent at `hold`.
+    `release_db` (trial `rom_release_tails`): the release in three segments following the
+    contour down to that many dB under its note-off level (release_tail), not one to 0, for a
+    sound with a sustain level (a release starting under its breakpoints would rise to them), and
+    lasting at most TAIL_EXTRA_S longer than the one segment would (a voice held for a quiet ring,
+    such as Marimba's, costs other notes: MIDI Synth can't cut a release short)."""
     g = max(1, int(GRID * fs))
     off = int(hold * fs)
     top = float(np.max(curve[:off:g])) or 1.0       # the grid's own peak: a sharp one may fall between
@@ -403,18 +477,24 @@ def fit_rom_envelope(curve: np.ndarray, hold: float, fs: int = SR, sustain_floor
     below = np.nonzero(rc[roff:] < 0.1 * at_off + 1e-12)[0]
     rel = (below[0] if len(below) else int(0.3 * fs)) / fs
     la = lv(pk)
+    r1, r2, r3 = (0, max(min_release_rate, dt.segment_rate(level_off, 0, rel))), (0, 31), 31
+    if release_db is not None and ls > 0:
+        # the breakpoints are absolute levels: a note released early in its decay, below
+        # them, would rise to them, so a fade of three segments only for a sound that holds,
+        # from its sustain level (a decaying sound keeps the one segment)
+        r1, r2, r3 = release_tail(rc[roff:], min(level_off, ls), release_db, fs,
+                                  max_s=min(RELEASE_TAIL_MAX_S, rel + TAIL_EXTRA_S))
     return envelope(
         attack=(la, dt.segment_rate(0, la, t(pk))),
         decay1=(l1, dt.segment_rate(la, l1, t(bps[1] - pk))),
         decay2=(l2, dt.segment_rate(l1, l2, t(bps[2] - bps[1]))),
         sustain=ls,
         decay3_rate=dt.segment_rate(l2, ls, t(bps[3] - bps[2])),
-        release1=(0, max(min_release_rate, dt.segment_rate(level_off, 0, rel))),
-        release2=(0, 31), release3_rate=31, velocity_gain=velocity_gain)
+        release1=r1, release2=r2, release3_rate=r3, velocity_gain=velocity_gain)
 
 
 def rom_envelope(tb: bytes, mask: int, key: int, hold: float, pcm: np.ndarray | None,
-                 velocity: int = 100, audible: float = 0.1) -> bytes:
+                 velocity: int = 100, audible: float = 0.1, release_db: float | None = None) -> bytes:
     """The EnvelopeRec of a generator playing partials `mask` of timbre `tb` at `key`, from the
     ROM alone (part_curve, fit_rom_envelope; `audible` as there)."""
     curve = part_curve(tb, mask, key, hold, hold + 2.5, pcm, velocity)
@@ -425,7 +505,7 @@ def rom_envelope(tb: bytes, mask: int, key: int, hold: float, pcm: np.ndarray | 
         # where the MT-32's release (time 5) still has something to end
         pk = int(np.argmax(curve[:off])) / SR
         release = (part_curve(tb, mask, key, pk, pk + 2.5, pcm, velocity), pk)
-    return fit_rom_envelope(curve, hold, release=release, audible=audible)
+    return fit_rom_envelope(curve, hold, release=release, audible=audible, release_db=release_db)
 
 
 # ---------------------------------------------------------------------------

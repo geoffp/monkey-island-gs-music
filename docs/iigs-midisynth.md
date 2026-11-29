@@ -871,6 +871,20 @@ Promoted 2026-11-29 from the trial profile `share-all` (folder `Share.All`, gone
 - **Known costs:** a shared organ note loses its pair's beating; in MI160 the Xylophone sits about 2 dB lower under the Panpipes than apart. MI160's organ+bass and organ+Marimba slots read −40 and −11.9 semitones against −16 and 0 by an offline f0 estimate (likely the organ's harmonics); the user heard nothing out of tune (2026-11-29).
 - *On the IIgs:* fewer notes and voices for the same work per voice; unmeasured. The DOC steal check wasn't run.
 
+## Release tails (trial `rom-release-tails`, folder `Rom.RelTails`, 2026-11-29)
+The user, 2026-11-29: "the pan flute "whoosh"es in 160 often get cut off in a way that's disappointing." Not heard yet.
+- **Not the thinner.** Of MI160's 186 Panpipes notes, 140 keep their full length and 46 end at most 19 ticks (80 ms) early; none are dropped.
+- **The release.** `mt32tva.fit_rom_envelope` gave each ROM envelope a single release segment to 0, timed to the MT-32's −20 dB point and no slower than rate 20. MIDI Synth's segments are linear in level, so in dB the fade falls ever faster and ends in a drop from about −20 dB. Panpipes at key 76, 20 ms steps after note-off (linear, as GSSquared plays): MT-32 −3 −8 −13 −17 −23 −27 −32 … −62; `hybrid-real` −3 −5 −7 −10 −14 −23, then silent (about 120 ms).
+- **What it does** (`rom_release_tails`, msbank `--rom-release-tails`, `mt32tva.release_tail`): the three release segments (EnvelopeRec bytes 8–12) follow the ROM's fade, breakpoints where it crosses two dB thresholds picked for the least mean dB error, down to −40 dB (`RELEASE_TAIL_DB`). The limits that make it cheap, each found by a build that cost too much:
+  - only for a sound with a sustain level: the breakpoints are absolute levels, so a note released early in its decay, below them, would rise to them;
+  - from at most 60 ms past the old release's end (`TAIL_EXTRA_S`) and 0.3 s (`RELEASE_TAIL_MAX_S`), and reaching 0 within 50 ms of that. MIDI Synth can't cut a release short (msthin frees a voice only by moving the note-off earlier), so a tail holds its voice. Without the limit, Marimba's quiet ring kept voices for 1–2 s, and the thinner dropped 1347 of MI160's notes instead of 308;
+  - and ending in time from level 127 as well as from its note-off level (a note released at its peak starts every segment higher; a rate timed for Marimba's 2 levels from its sustain took seconds from 110).
+- **Result:**
+  - Panpipes (MI160, velocity 53) through the real DOC's curve: −3 −8 −13 −16 −21 dB, then the register floor about −30 dB under the note, against `hybrid-real`'s −3 −8 −17 and gone 40 ms sooner. In GSSquared (linear): −3 −5 −7 −8 −9 −10 −14 −22, then silent at about 160 ms.
+  - Longer tails also in Shakuhachi (MI165), Pipe Org 2 (MI153), Chorale (MI159), Str Sect 3 and Fr Horn 1 (MI167), Violin 2 (MI161), Trombone 1 and 2 (MI150, MI163, MI165, MI167, MI168), BottleBlow (MI160, MI162, MI163) and Fantasy (MI160).
+  - Notes dropped by the thinner: 734 over the 16 songs against 692 (MI160 316 against 308; MI151 28/18, MI167 24/16); releases cut 535 against 412.
+- *On the IIgs:* MIDI Synth already runs three release segments; voices are held up to 60 ms longer. Unmeasured. The DOC steal check wasn't run.
+
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
 - **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.

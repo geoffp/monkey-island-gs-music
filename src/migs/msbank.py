@@ -71,11 +71,13 @@ class Part:
     osc: int = OSC_SWAP     # the wavelist OscConfig: 3 attack then loop; msrompcm.OSC_BOTH for a ROM attack
 
 
-def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str, median_velocity: bool = False) -> dict:
+def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str, median_velocity: bool = False,
+              release_db: float | None = None) -> dict:
     """A bank spec for one song: every program it plays in its own slot (its median key the
     sampled one, the shared entry's settings kept), the shared drum entries it uses, and
     defaults for anything else (sounds.complete). `median_velocity` (`rom_median_velocity`):
-    each sound is sampled at its median velocity in the song, not 100 (`velocity`)."""
+    each sound is sampled at its median velocity in the song, not 100 (`velocity`). `release_db`
+    (`rom_release_tails`): each sound's ROM releases fade to that many dB (`release_db`)."""
     programs, rhythm = sounds.played([(notes, chan_prog)])
     slots = [s for s in range(INSTRUMENTS) if s not in KIT_SLOTS]
     if len(programs) > len(slots):
@@ -94,6 +96,8 @@ def song_spec(shared: dict, notes: list, chan_prog: dict, bank: str, median_velo
                     key_counts=dict(collections.Counter(ks)),
                     velocity=int(statistics.median_low(vels[p])) if median_velocity and p < 128 else REF_VELOCITY,
                     name=mt32.MT32_PRESET_NAMES[p] if p < 128 else base.get("name", f"timbre {p}"))
+        if release_db is not None:
+            base["release_db"] = release_db
         melodic.append(base)
     drums = []
     for d in shared["drum"]:
@@ -188,7 +192,8 @@ def rom_enveloped(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, pcm, hol
         return parts
     tb = ctrl.timbre_bytes(m["program"])
     vel = m.get("velocity", REF_VELOCITY)
-    envs = [mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, velocity=vel) for p in parts]
+    rdb = m.get("release_db")
+    envs = [mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, velocity=vel, release_db=rdb) for p in parts]
     out = []
     for i, (p, env) in enumerate(zip(parts, envs)):
         others = [e for j, e in enumerate(envs) if j != i]
@@ -198,7 +203,8 @@ def rom_enveloped(m: dict, parts: list[Part], ctrl: mt32rom.ControlRom, pcm, hol
             life = min(envelope_end(env, hold), hold)
             was = contour_db(env, curve, life)
             for db in range(TAIL_DB[0], TAIL_DB[1], 2):
-                longer = mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, velocity=vel, audible=10 ** (db / 20))
+                longer = mt32tva.rom_envelope(tb, p.mask, m["key"], hold, pcm, velocity=vel, audible=10 ** (db / 20),
+                                              release_db=rdb)
                 if longer == env:
                     break
                 if not all(envelope_end(longer, h) <= last[h] for h in TAIL_HELDS):
@@ -300,7 +306,8 @@ def oneshot_part(m: dict, p: Part, parts: list[Part], ctrl: mt32rom.ControlRom, 
                                       against=15, keep=shots)
             if loud != p.mask and msrompcm.lone_oneshot(t, loud, table) is not None:
                 alone = Part(loud, replace(p.s, env=mt32tva.rom_envelope(tb, loud, m["key"], hold, quiet_pcm,
-                                                                         velocity=m.get("velocity", REF_VELOCITY))), p.osc)
+                                                                         velocity=m.get("velocity", REF_VELOCITY),
+                                                                         release_db=m.get("release_db"))), p.osc)
                 got = oneshot_part(m, alone, parts[:i] + [alone] + parts[i + 1:], ctrl, render_note, hold, log)
                 return got if got is not alone else p
     others = [q for q in parts if q is not p]
@@ -669,6 +676,7 @@ def instrument(name: str, parts: list[Part], pages: dict[str, int], loudest: flo
 
 
 REF_VELOCITY = 100          # the velocity a sound is sampled at (the bank's level reference)
+RELEASE_TAIL_DB = -40.0     # rom_release_tails: releases fade this far under the note-off level (level 1 of ~100)
 
 
 def at_velocity(m: dict, render_note, hold: float, choose) -> list[Part]:
@@ -870,6 +878,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rom-median-velocity", action="store_true",
                     help="trial: sample each sound (renders, ROM envelopes, key zones) at its median velocity in "
                          "the song instead of 100, its level kept at 100's (plans/midisynth-rom-all.md R4a)")
+    ap.add_argument("--rom-release-tails", action="store_true",
+                    help="trial: each ROM envelope's release in three segments following the MT-32's fade to "
+                         f"{RELEASE_TAIL_DB:.0f} dB, instead of one to 0 timed to -20 dB (plans/midisynth-polyphony.md)")
     ap.add_argument("--share-layers", action="store_true",
                     help="trial: two parts' notes struck together share one voice, one generator each (msshare.py)")
     ap.add_argument("--share-chords", action="store_true",
@@ -931,6 +942,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--rom-quiet-layers needs --rom-oneshots and --rom-envelope")
     if args.rom_loop_layers and not (args.rom_whole_loops and args.design == "hybrid"):
         ap.error("--rom-loop-layers needs --rom-whole-loops and --design hybrid")
+    if args.rom_release_tails and not args.rom_envelope:
+        ap.error("--rom-release-tails needs --rom-envelope")
     if args.rom_median_velocity and args.stereo_render:
         ap.error("--rom-median-velocity doesn't reach --stereo-render's slots")
     if (args.share_layers or args.share_chords or args.drop_doubled) and not args.thin:
@@ -953,7 +966,8 @@ def main(argv: list[str] | None = None) -> int:
         sid = path.stem.split("-")[0]
         name = f"{game.prefix}{sid}"
         notes, chan_prog = read_notes(path)[:2]
-        spec = song_spec(shared, notes, chan_prog, name, median_velocity=args.rom_median_velocity)
+        spec = song_spec(shared, notes, chan_prog, name, median_velocity=args.rom_median_velocity,
+                         release_db=RELEASE_TAIL_DB if args.rom_release_tails else None)
         print(f"{name}: {len(spec['melodic'])} sounds, {len(spec['drum'])} drums ({args.design}{', ROM envelopes' if args.rom_envelope else ''}{', dry' if args.dry else ''})")
         pans = channel_pans(mido.MidiFile(path))
         sr_slots = msstereorender.chosen(spec, notes, chan_prog, pans) if args.stereo_render else {}

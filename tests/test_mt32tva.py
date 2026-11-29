@@ -111,7 +111,7 @@ def test_partial_curves_add_as_power_in_a_part():
 def test_rom_enveloped_replaces_each_generators_envelope(monkeypatch):
     from migs.mt32bank import Melodic
     calls = []
-    monkeypatch.setattr(tv, "rom_envelope", lambda tb, mask, key, hold, pcm, velocity=100: calls.append(mask) or bytes([mask] * 16))
+    monkeypatch.setattr(tv, "rom_envelope", lambda tb, mask, key, hold, pcm, velocity=100, release_db=None: calls.append(mask) or bytes([mask] * 16))
 
     class Ctrl:
         def timbre_bytes(self, n):
@@ -121,3 +121,19 @@ def test_rom_enveloped_replaces_each_generators_envelope(monkeypatch):
     got = mb.rom_enveloped({"program": 5, "key": 60}, parts, Ctrl(), None, 2.0, log=lambda s: None)
     assert calls == [0b0011, 0b0100] and [p.s.env[0] for p in got] == [3, 4]
     assert mb.rom_enveloped({"program": 130, "key": 60}, parts, Ctrl(), None, 2.0) is parts
+
+
+def test_a_release_tail_follows_an_exponential_fade_to_its_floor():
+    from migs.midisynth_render import envelope_curve, DOC_RATE
+    mt32tva = tv
+    sr, hold = mt32tva.SR, 0.3
+    t = np.arange(int(1.5 * sr)) / sr
+    curve = np.where(t < hold, 1.0, 10 ** (-25 * (t - hold) / 20 / 0.1))      # -25 dB per 100 ms after note-off
+    one = mt32tva.fit_rom_envelope(curve, hold)
+    tail = mt32tva.fit_rom_envelope(curve, hold, release_db=-40)
+    assert one[8] == 0 and tail[8] > tail[10] >= 1                            # two breakpoints on the way down
+    lc = envelope_curve(tail, hold, 1.0)
+    o = int(hold * DOC_RATE)
+    db = lambda s: 20 * np.log10(max(lc[o + int(s * DOC_RATE)] / lc[o], 1e-9))
+    assert abs(db(0.08) + 20) < 4 and abs(db(0.12) + 30) < 5                  # on the fade, not cut at -20 dB
+    assert db(0.25) < -60                                                      # and over by its floor

@@ -182,7 +182,7 @@ def test_rom_tails_fade_further_only_within_the_other_generators_life(monkeypatc
         return ms.envelope(attack=(127, 31), decay1=(0 if not sustain else sustain, decay_rate), decay2=(sustain, 31),
                            sustain=sustain, decay3_rate=31, release1=(0, 20), release2=(0, 31), release3_rate=31)
     long_life = env(10)                         # 1.56 s full scale: the partner ends late
-    def rom_envelope(tb, mask, key, hold, pcm, velocity=100, audible=0.1):
+    def rom_envelope(tb, mask, key, hold, pcm, velocity=100, audible=0.1, release_db=None):
         if mask == 0b0011:
             return long_life
         return env(28 if audible >= 0.1 else 20)    # further down = slower to reach 0 (0.23 s)
