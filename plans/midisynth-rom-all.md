@@ -6,9 +6,9 @@ Status: plan, 2026-11-23. The user, after `hybrid-real` won: "Let's form a plan 
 - **In `hybrid-real` now**, each stage heard and promoted by the user:
   - R1 `rom_oneshots`;
   - R2 `rom_tails` + `rom_whole_loops` and `rom_quiet_layers`;
-  - R3 `rom_key_zones` (promoted e07e025);
+  - R3 `rom_key_zones` (promoted a9d2236);
   - R1b `rom_loop_layers` (promoted 2026-11-28: "a neutral change; if it's conceptually more accurate, let's keep it").
-- **R0 is done** (108e0cd).
+- **R0 is done** (f6f8389).
 - **No trial is open.** `MI.MS.PO` (`just msdisk`) holds `HYBRID.REAL`, `SHARED.BANK` and `STOCK`.
 - **R1b is done.** Fantasy (MI160) plays wave 51 whole in generator 2 (`rom_loop_layers`). Ice Rain is refused because its PCM 106 glides. BottleBlow and Sax 1 came through `rom_quiet_layers`, and Violin 2's bow is inaudible alone.
 - **Next: R4** (slot copies by key or velocity band). It touches mid2seq and the thinner's grouping. Its first step is to count the note-ons per band, to see which sounds cross bands at all.
