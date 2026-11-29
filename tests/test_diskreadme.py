@@ -22,11 +22,11 @@ def stage(tmp_path, variants=("INST.PER.SONG", "INST.SHARED"), ids=(150, *range(
 
 
 def test_monkey_islands_readme_comes_out_as_it_was_written_by_hand(tmp_path):
-    """The template plus MI's 16 songs give the README that was in config before (commit a41ceb2),
+    """The template plus MI's 16 songs give the README that was in config before (commit aa9a537),
     plus the paragraph on looping songs added since (2026-11-11) and the one on real-IIGS volumes
     (the default since 2026-11-16; the INST.REAL.GS trial folder of 2026-11-15 is gone). The
     trials' folders (no-merges, ds2-*) came and went 2026-11-12/13."""
-    old = subprocess.run(["git", "show", "a41ceb2:config/games/monkey/disk/README.TXT"], cwd=ROOT,
+    old = subprocess.run(["git", "show", "aa9a537:config/games/monkey/disk/README.TXT"], cwd=ROOT,
                          capture_output=True, text=True)
     if old.returncode:
         pytest.skip("git history not available")

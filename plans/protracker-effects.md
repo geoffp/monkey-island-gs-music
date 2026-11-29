@@ -4,7 +4,7 @@
        "sounds great" (docs/ninjatrackerplus.md "Release slides"). Its drops note is off: M2177's
        drops went 8 -> 12 in all (Vibe 2, Acou Bass2), MI2's steals fell 719 -> 693, drops 190 -> 197;
        MI1's steals rose 317 -> 358 (MI160 302 -> 338, same mean stolen level 12).
-     - #2 pitch bend: the extraction side is done (commit b4a5b93: bends in the MT-32 and GM MIDI
+     - #2 pitch bend: the extraction side is done (commit 4913f1b: bends in the MT-32 and GM MIDI
        and so in the Munt references, docs/imuse-format.md "Pitch bend"); the MODs don't play them yet.
        The bender range is 16 semitones (ScummVM's iMUSE MT-32 driver), not the MT-32 default.
      - Section 6, M2160: confirmed by measurement (Soundtrack, preset 36, falls 10 dB in 0.44-1.0 s
@@ -77,7 +77,7 @@ neighbour effect is solved by an effect. Section 6 says what each one needs inst
 
 ## 2. Recommendation 1: volume slides (A0y / Ax0), finish and extend
 
-**Effect and problem.** The trial `slides-per-song` (commit 6a3ea21, `ntpsong.py` 483-512 `plan_release`,
+**Effect and problem.** The trial `slides-per-song` (commit edbe691, `ntpsong.py` 483-512 `plan_release`,
 730-775 `write_release_slides`, `config/games/monkey2/ntp.toml` 166-169, `tick_max_ms` 25) writes each
 release row as a `Cxx` or an `A0y`, whichever lands nearer the MT-32 release tick by tick. This targets
 M2177's ReggaeBass: rows of 141.5 ms, one row per note, so the release was one flat step at the row mean

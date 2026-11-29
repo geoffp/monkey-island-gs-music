@@ -6,13 +6,13 @@ Status: plan, 2026-11-23. The user, after `hybrid-real` won: "Let's form a plan 
 - **In `hybrid-real` now**, each stage heard and promoted by the user:
   - R1 `rom_oneshots`;
   - R2 `rom_tails` + `rom_whole_loops` and `rom_quiet_layers`;
-  - R3 `rom_key_zones` (promoted a9d2236);
+  - R3 `rom_key_zones` (promoted 71e5da5);
   - R1b `rom_loop_layers` (promoted 2026-11-28: "a neutral change; if it's conceptually more accurate, let's keep it").
-- **R0 is done** (f6f8389).
+- **R0 is done** (cfbfe5e).
 - **No trial is open.** `MI.MS.PO` (`just msdisk`) holds `HYBRID.REAL`, `SHARED.BANK` and `STOCK`.
 - **R1b is done.** Fantasy (MI160) plays wave 51 whole in generator 2 (`rom_loop_layers`). Ice Rain is refused because its PCM 106 glides. BottleBlow and Sax 1 came through `rom_quiet_layers`, and Violin 2's bow is inaudible alone.
 - **Next: R4** (slot copies by key or velocity band). It touches mid2seq and the thinner's grouping. Its first step is to count the note-ons per band, to see which sounds cross bands at all.
-- **Session trailers:** removed 2026-11-28 from all 75 branch commits that had them (`git filter-branch --msg-filter`; trees, authors and dates unchanged; the old history is kept as `backup/midisynth-port-before-trailer-rewrite`). 114 commits already on `origin/main` still carry them. Removing those would mean force-pushing `main` and moving the release tags, and that's the user's call.
+- **Session trailers:** removed 2026-11-28 from every commit on `main` and the branch (189, with `git filter-branch --msg-filter`; trees, authors and dates unchanged; three commit messages that cite other commits remapped to the new IDs; tags v1.1 and v1.2 moved to their rewritten commits, v1.0 unchanged). `midisynth-port` was merged into `main` by fast-forward first. Backups: `backup/origin-main-before-rewrite`, `backup/main-local-before-rewrite`, `backup/midisynth-port-before-trailer-rewrite`, tags `backup/v1.*-before-rewrite`.
 - **GSSquared PR #257** (stereo-hold fix for the pan flips) was merged upstream 2026-11-26. No release has it yet (v1.1.0, 2026-11-20, is the latest), so `fetch-gssquared` stays pinned until one does.
 - **Steal check note:** GSSquared's `state_get` can time out partway through `just midisynth-stealcheck`. If it does, rerun just the missing runs with `uv run midisynth-stealcheck run --only … --only-songs …`, then run `analyse`.
 

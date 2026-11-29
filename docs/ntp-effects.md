@@ -1,6 +1,6 @@
 <!-- Research by a side agent (2026-11-17, read-only), checked by the main session against
      vendor/ntp/src/ninjatrackerplus.s where it matters for what we emit (Axy, EDx). Line numbers
-     refer to that file and to the repo as of commit b4a5b93. Recommendations built on it:
+     refer to that file and to the repo as of commit 4913f1b. Recommendations built on it:
      plans/protracker-effects.md. -->
 # ProTracker effects vs NinjaTrackerPlus (NTP) vs our MOD writer
 

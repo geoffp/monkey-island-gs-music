@@ -192,7 +192,7 @@ Details are in docs/iigs-midisynth.md ("MSPLAY", "Per-song banks") and docs/mt32
   These only pick candidates; nobody has listened yet.
 
 ### Resumed 2026-11-20
-- `main` merged in (`6a96a73`). Fixes: `msbank` calls `docsim2.amp_db` (renamed on main), and `just msbanks` takes a build slot (`slotpool.py`). 379 tests pass.
+- `main` merged in (`ca0f860`). Fixes: `msbank` calls `docsim2.amp_db` (renamed on main), and `just msbanks` takes a build slot (`slotpool.py`). 379 tests pass.
 - `just msdisk` rebuilt `MI.MS.PO` (8 MB). Booted in GSSquared at 7 MHz: the song list appeared, and MI150 played from BEST with its own bank.
 - Still waiting for the listening tests below. Two ideas come after them, as further designs beside `pairs`:
   - **split pairs:** give a pair's two partials a generator each when their envelopes or pitches differ (17 of MI1's 22 timbres have a pair whose two amp envelopes differ);
