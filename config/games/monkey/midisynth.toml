@@ -53,7 +53,9 @@ source = "mt32"           # convert build/<game>/extracted/midi/mt32 (MT-32 prog
 # now!", "165 also improved", "it's a keeper"), share-all (two notes struck together share one voice when the song is
 # busy: two parts', share_layers, or one part's chord, share_chords, src/migs/msshare.py; and the thinner lets a doubled
 # pitch class give way first, drop_doubled, msthin rule D; plans/midisynth-polyphony.md: promoted 2026-11-29, "I like
-# share.all!"; share-layers, share-chords and drop-doubled, each alone, retired with it).
+# share.all!"; share-layers, share-chords and drop-doubled, each alone, retired with it), rom-release-tails (each
+# ROM release in three segments following the MT-32's fade to -40 dB, at most 60 ms longer, mt32tva.release_tail:
+# promoted 2026-11-29, "Things do in general sound better with this change!").
 [profiles.hybrid-real]    # MI1's per-song MIDI Synth banks (the surviving trial, 2026-11-23): the design per sound
 per_song = "hybrid"       # (msbank.hybrid_parts: beating pairs stay pairs on one side, lopsided pairs become `single`),
 rom_attacks = true        # ROM attacks (msrompcm), and each note's level in its velocity through the real IIgs's DOC
@@ -73,32 +75,8 @@ rom_median_velocity = true
 share_layers = true
 share_chords = true
 drop_doubled = true
-folder = "Hybrid.Real"
-
-# Trial (2026-11-29, the user: the Panpipes' "whoosh"es in 160 often get cut off): hybrid-real with each ROM
-# envelope's release in three segments following the MT-32's fade to -40 dB (mt32tva.release_tail), not one
-# segment to 0 timed to -20 dB that drops to silence from there. Not heard yet.
-[profiles.rom-release-tails]
-per_song = "hybrid"
-rom_attacks = true
-thin = true
-real_levels = true
-stereo = true
-rom_envelope = true
-dry = true
-rom_loops = true
-rom_oneshots = true
-rom_tails = true
-rom_whole_loops = true
-rom_quiet_layers = true
-rom_key_zones = true
-rom_loop_layers = true
-rom_median_velocity = true
-share_layers = true
-share_chords = true
-drop_doubled = true
 rom_release_tails = true
-folder = "Rom.RelTails"
+folder = "Hybrid.Real"
 
 [banks.COMBO]
 # Stock synthLAB bank (System 6.0.4 synthLAB disk, vendor/system6/synthLAB.po /SEQ.AND.INSTR/), slots:
