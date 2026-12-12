@@ -39,7 +39,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import games
+from . import gs2client, games
 from .midisynth import ENVELOPE_SIZE, Bank, Sequence, played_key
 from .midisynth_voices import GEN2_ENVELOPE, envelope_end
 
@@ -680,7 +680,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             p.add_argument("--config", type=Path, required=True, help=".gs2 machine config booting the test disk")
             p.add_argument("--mcp", type=Path, default=Path("vendor/bin/gs2-mcp"))
-            p.add_argument("--gs2", type=Path, default=Path("vendor/gssquared/GSSquared-x86_64.AppImage"))
+            p.add_argument("--gs2", type=Path, default=Path(gs2client.DEFAULT_GS2))
             p.add_argument("--record", type=Path, help="write GSSquared's audio here (raw 44.1 kHz stereo s16le)")
     args = ap.parse_args(argv)
     game = games.load(args.game)

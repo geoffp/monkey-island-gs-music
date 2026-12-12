@@ -242,6 +242,45 @@ def doc_blocks(mod: Mod, tables, gains: np.ndarray, tail_s: float = 1.0, max_s: 
     yield play(int(tail_s * DOC_RATE))
 
 
+def song_pass(mod: Mod, max_s: float = 600.0) -> tuple[float, bool]:
+    """(seconds, loops): how long doc_blocks plays the song before its tail, by the same rules
+    (Fxx speed and tempo, Bxx and Dxx, F00 stops, a loop plays one pass), and whether it loops
+    (it jumps back to a row it has played) rather than stopping or running off its last order."""
+    speed, tempo, seconds = 6, 125, 0.0
+    order, row, seen = 0, 0, set()
+    while seconds < max_s and order < len(mod.orders):
+        if (order, row) == (0, 0) and seen:
+            return seconds, True
+        jump = brk = None
+        stop = False
+        for _period, _inst, eff, par in mod.patterns[mod.orders[order]][row]:
+            if eff == 0xF:
+                if par == 0:
+                    stop = True
+                elif par < 32:
+                    speed = par
+                else:
+                    tempo = par
+            elif eff == 0xB:
+                jump = par
+            elif eff == 0xD:
+                brk = (par >> 4) * 10 + (par & 0x0F)
+        seconds += speed * 2.5 / tempo
+        seen.add((order, row))
+        if stop:
+            return seconds, False
+        if jump is not None or brk is not None:
+            nxt = (jump if jump is not None else order + 1, brk or 0)
+            if nxt in seen:
+                return seconds, True
+            order, row = nxt
+        else:
+            row += 1
+            if row == 64:
+                order, row = order + 1, 0
+    return seconds, False
+
+
 class Output:
     """DOC-rate sides -> `rate`, fed as they come: zero-order hold, the output low-pass, then
     resampled. The same sums as scipy's resample_poly(sosfilt(repeat(doc, HOLD))) of the whole

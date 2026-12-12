@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from . import games
+from . import gs2client, games
 from . import midisynth_stealcheck as sc
 from .midisynth import TRACK_ON, TRACKS, Bank, SeqItem, Sequence
 
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             p.add_argument("--config", type=Path, required=True, help=".gs2 machine config booting the test disk")
             p.add_argument("--mcp", type=Path, default=Path("vendor/bin/gs2-mcp"))
-            p.add_argument("--gs2", type=Path, default=Path("vendor/gssquared/GSSquared-x86_64.AppImage"))
+            p.add_argument("--gs2", type=Path, default=Path(gs2client.DEFAULT_GS2))
             p.add_argument("--reuse", action="store_true", help="analyse the existing log")
     args = ap.parse_args(argv)
     game = games.load(args.game)

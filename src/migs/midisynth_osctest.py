@@ -20,6 +20,8 @@ import sys
 import time
 from pathlib import Path
 
+from . import gs2client
+
 from .midisynth import (INSTRUMENT_SIZE, INSTRUMENTS, TRACK_ON, TRACKS, Bank, Instrument, SeqItem,
                         Sequence, WaveBank, envelope, wavelist)
 from .midisynth_tuning import encode, single_cycle_tuning, tuning_for
@@ -120,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--config", type=Path, required=True, help=".gs2 machine config booting the test disk")
     r.add_argument("--log", type=Path, required=True)
     r.add_argument("--mcp", type=Path, default=Path("vendor/bin/gs2-mcp"))
-    r.add_argument("--gs2", type=Path, default=Path("vendor/gssquared/GSSquared-x86_64.AppImage"))
+    r.add_argument("--gs2", type=Path, default=Path(gs2client.DEFAULT_GS2))
     r.add_argument("--reuse", action="store_true", help="analyse an existing log without running")
     args = ap.parse_args(argv)
     if args.cmd == "build":

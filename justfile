@@ -29,7 +29,12 @@ vendor   := "vendor"
 # Linux x86_64 (AppImage) and macOS (universal app); CiderPress II for Linux x86_64 and macOS
 # (x86_64 only: Rosetta 2 on Apple silicon); gs2-mcp for Linux and macOS.
 platform := os() + "-" + arch()
-gs2      := if os() == "macos" { vendor / "gssquared/GSSquared.app/Contents/MacOS/GSSquared" } else { vendor / "gssquared/GSSquared-x86_64.AppImage" }
+gs2_fetched := if os() == "macos" { vendor / "gssquared/GSSquared.app/Contents/MacOS/GSSquared" } else { vendor / "gssquared/GSSquared-x86_64.AppImage" }
+# MIGS_GS2: another GSSquared binary for every emulator recipe and tool (e.g. a build of upstream's
+# main), in place of the pinned release that fetch-gssquared downloads. Temporary use: since
+# 2026-12-02, upstream's main for its stereo-hold fix (PR #257), until a release has it.
+gs2      := env("MIGS_GS2", gs2_fetched)
+gs2_abs  := if gs2 =~ '^/' { gs2 } else { justfile_directory() / gs2 }
 cp2      := vendor / "cp2/cp2"
 # SenseiPlay's files, taken from its archive (needs $cp2 and $st in the recipe) and added to a disk image
 sensei_files   := "PRODOS sensei.system ntpplayer dgr.radio.dgr"
@@ -169,9 +174,9 @@ fetch-gssquared:
     rel={{gh}}/jawaidbazyar2/gssquared/releases/download/{{gs2_ver}}
     case "{{platform}}" in
       linux-x86_64)
-        {{fresh}} get $rel/{{gs2_appimage}} "{{gs2}}" {{gs2_sha}}; chmod 755 "{{gs2}}";;
+        {{fresh}} get $rel/{{gs2_appimage}} "{{gs2_fetched}}" {{gs2_sha}}; chmod 755 "{{gs2_fetched}}";;
       macos-*)
-        [ -x "{{gs2}}" ] && exit 0
+        [ -x "{{gs2_fetched}}" ] && exit 0
         d="{{vendor}}/gssquared"; {{fresh}} get $rel/{{gs2_dmg}} "$d/{{gs2_dmg}}" {{gs2_dmg_sha}}
         m=$(mktemp -d); hdiutil attach -quiet -nobrowse -readonly -mountpoint "$m" "$d/{{gs2_dmg}}"
         rm -rf "$d/GSSquared.app"; cp -R "$m/GSSquared.app" "$d/"; hdiutil detach -quiet "$m"; rm "$d/{{gs2_dmg}}";;
@@ -190,7 +195,7 @@ fetch-mcp:
 # No dependencies: stdout is the MCP channel and must carry nothing else.
 [no-exit-message]
 mcp:
-    @GS2_BIN="{{justfile_directory()}}/{{gs2}}" exec "{{justfile_directory()}}/{{vendor}}/bin/gs2-mcp"
+    @GS2_BIN="{{gs2_abs}}" exec "{{justfile_directory()}}/{{vendor}}/bin/gs2-mcp"
 
 # CiderPress II CLI (ProDOS disk images, ShrinkIt archives)
 fetch-cp2:
@@ -381,6 +386,14 @@ doc-curve:
 
 # Boot the DOC volume sweep disk in GSSquared
 emu-docsweep speed=emu_speed: fetch-gssquared docsweep (_boot "build/docsweep/docsweep.gs2" "DOC volume sweep (SenseiPlay)" "DOCSWEEP.PO" speed)
+
+# Record each song of the NTP disk as SenseiPlay plays it in GSSquared: one MP4 a song (picture +
+# GSSquared's own sound), headless, nothing on screen or speakers (Linux + Wayland: cage,
+# wf-recorder, ffmpeg; src/migs/emurecord.py) -> build/<game>/capture/<variant>/. Songs: numbers,
+# default all. e.g. `just emu-record "150 154"`, `just emu-record "" inst-shared`. The recording
+# runs at normal priority (the emulator must keep real time); the encodes after it at nice 10.
+emu-record songs="" variant="inst-per-song" speed=emu_speed: fetch-gssquared fetch-mcp disk
+    uv run emu-record --game {{game}} --variant {{variant}} --speed {{speed}} --gs2 "{{gs2}}" {{songs}}
 
 # Boot the test disk (`just testdisk`) like `just emu`
 emu-test speed=emu_speed: fetch-gssquared _need-testdisk (_boot out+"/disks/"+lowercase(prefix)+"-test.gs2" label+" NTP test disk (SenseiPlay)" prefix+".TEST.PO" speed)

@@ -127,3 +127,20 @@ def test_a_volume_slide_falls_on_each_tick_after_the_first():
     for k, want in enumerate([32, 28, 24, 20, 16, 12, 12]):
         a = 2 * 6 * tick + k * tick
         assert abs(np.max(np.abs(y[a + 50:a + tick - 50])) - 0.5 * 127 / 128 * want / 64) < 0.01, k
+
+
+def test_song_pass_times_a_looping_song_as_doc_blocks_plays_it():
+    m = song({(0, 0): [25, 1, FX_SPEED, 6], (0, 127): [0, 0, FX_JUMP, 1]}, [square()], patterns=2)
+    seconds, loops = docrender.song_pass(m)
+    assert loops
+    assert abs(seconds * DOC_RATE - len(render_doc(m, TABLES, LINEAR, tail_s=0.0))) <= 128
+
+
+def test_song_pass_ends_a_song_on_f00_without_a_loop():
+    # tempo 100 (25 ms ticks), speed 4: 0.1 s rows; F00 on row 9 stops after 10 rows
+    m = song({(0, 0): [25, 1, FX_SPEED, 100], (1, 0): [0, 0, FX_SPEED, 4], (0, 9): [0, 0, FX_SPEED, 0]},
+             [square()], tracks=2)
+    seconds, loops = docrender.song_pass(m)
+    assert not loops
+    assert abs(seconds - 1.0) < 1e-9
+    assert abs(seconds * DOC_RATE - len(render_doc(m, TABLES, LINEAR, tail_s=0.0))) <= 16

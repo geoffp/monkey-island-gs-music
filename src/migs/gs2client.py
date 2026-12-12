@@ -33,6 +33,9 @@ BLOB_SIZE = HEADER_SIZE + OSCILLATORS * RECORD_SIZE
 BLOB_RE = re.compile(rf"\b([0-9a-fA-F]{{{2 * BLOB_SIZE},}})\b")
 HALTED = 0x01                       # control register bit 0: oscillator stopped
 MCP_PROTOCOL = "2025-06-18"
+# The GSSquared binary: MIGS_GS2 if set (the justfile's override, e.g. a build of upstream's main),
+# else the pinned release from `just fetch-gssquared`.
+DEFAULT_GS2 = os.environ.get("MIGS_GS2") or "vendor/gssquared/GSSquared-x86_64.AppImage"
 
 
 class GS2:
@@ -169,7 +172,7 @@ def scope(gs: GS2, seconds: float, interval: float, log: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mcp", default="vendor/bin/gs2-mcp")
-    ap.add_argument("--gs2", default="vendor/gssquared/GSSquared-x86_64.AppImage")
+    ap.add_argument("--gs2", default=DEFAULT_GS2)
     ap.add_argument("--config", type=Path, help=".gs2 machine config to boot")
     ap.add_argument("--seconds", type=float, default=240)
     ap.add_argument("--interval", type=float, default=0.1)
