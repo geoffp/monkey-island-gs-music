@@ -52,6 +52,8 @@ def _option(song_cfg: dict, cfg: dict, key: str, default=None):
 NOTE, INST, FX, PARAM = range(4)         # a cell's fields: note, instrument, effect (-1: none), parameter
 CELL_EMPTY = (0, 0, -1, 0)
 FX_SLIDE, FX_JUMP, FX_VOLUME, FX_BREAK, FX_EXTENDED, FX_SPEED = 0xA, 0xB, 0xC, 0xD, 0xE, 0xF
+BEND_UNITS = 512.0                        # MIDI wheel units per semitone (bender range 16)
+FX_PORTA_UP, FX_PORTA_DOWN = 0x1, 0x2     # 1xy, 2xy: the period falls / rises by xy a tick after the first
 NOTE_DELAY = 0xD0                         # EDx: delay the note by x ticks
 
 
@@ -94,6 +96,33 @@ def read_notes(path: Path) -> tuple[list[Note], dict[int, int], float]:
 
 def read_timebase(path: Path) -> Timebase:
     return _read_cached(path)[3]
+
+
+def read_bends(path: Path) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """channel -> (times, semitones) of its pitch-wheel events, in read_notes' seconds. The
+    extracted MIDI's bender range is 16 semitones (docs/imuse-format.md "Pitch bend"), so 512
+    wheel units are a semitone. The wheel holds its value until the next event."""
+    mf = mido.MidiFile(path)
+    tempo = next((m.tempo for trk in mf.tracks for m in trk if m.type == "set_tempo"), 500_000)
+    per: dict[int, list[tuple[int, int]]] = {}
+    for trk in mf.tracks:
+        t = 0
+        for msg in trk:
+            t += msg.time
+            if msg.type == "pitchwheel":
+                per.setdefault(msg.channel, []).append((t, msg.pitch))
+    out = {}
+    for ch, ev in per.items():
+        ev.sort(key=lambda e: e[0])
+        out[ch] = (np.array([t * tempo / 1e6 / mf.ticks_per_beat for t, _ in ev]),
+                   np.array([v / BEND_UNITS for _, v in ev]))
+    return out
+
+
+def bend_at(bend: tuple[np.ndarray, np.ndarray], t: float) -> float:
+    """The wheel's semitones at time t (0 before its first event)."""
+    i = int(np.searchsorted(bend[0], t, side="right")) - 1
+    return float(bend[1][i]) if i >= 0 else 0.0
 
 
 def read_loop(path: Path) -> tuple[float, float] | None:
@@ -233,6 +262,10 @@ class Report:
     track_kinds: list = field(default_factory=list)   # "melodic" (2 oscillators) / "drum" (1), in MOD order
     sample_volumes: dict = field(default_factory=dict)  # sample index -> note-on volumes in this song
     dropped_by: dict = field(default_factory=dict)      # sound name -> notes dropped for lack of oscillators
+    bent: int = 0               # `pitch_bend`: notes that follow the wheel
+    bend_rows: int = 0          # ... slide rows written
+    bend_blocked: int = 0       # ... rows that wanted a slide but the cell held a volume
+    bend_err_cents: list = field(default_factory=list)   # |wheel - MOD pitch| at each bent note's rows' ends
     layered: int = 0            # `layers`: second notes placed (ntplayers)
     layer_dropped: int = 0      # `layers`: second notes with no track
     halted: int = 0             # releases ended with the silent "rest" one-shot
@@ -767,6 +800,37 @@ class _Arranger:
             self.rep.halted += 1
         return last
 
+    def write_bends(self, tr: int, s: ModSample, idx: int, r: int, last: int, timing: _Timing, bend, base: int,
+                    tables) -> None:
+        """`pitch_bend`: slide rows that carry a note's pitch along the wheel. The note plays table
+        note `idx` (the nearest semitone to the wheel at its onset, `base` semitones off its key);
+        each free cell on rows r+1..last gets a slide (1xy / 2xy: x periods a tick for the row's
+        ticks 1..speed-1) aimed at the wheel at the row's end, from the period the slides so far
+        have reached (so a quantized step or a busy cell is made up on the next row). A cell
+        holding a volume keeps it: a slide never displaces a Cxx."""
+        speed = timing.speed
+        periods = tables[s.finetune]
+        p0 = float(periods[idx])
+        p = p0
+        errs = []
+        for k in range(r + 1, last + 1):
+            c = self.grid.cells[tr].get(k)
+            if c is not None and c[NOTE]:
+                break                                       # another note starts: this one is over
+            t1 = (k + 1) * timing.row_s - timing.shift
+            want = bend_at(bend, t1) - base                 # semitones off table note idx
+            target = p0 * 2.0 ** (-want / 12)
+            x = max(-255, min(255, round((target - p) / (speed - 1))))
+            if x:
+                if c is not None and c[FX] >= 0:
+                    self.rep.bend_blocked += 1
+                else:
+                    self.grid.set_effect(tr, k, FX_PORTA_DOWN if x > 0 else FX_PORTA_UP, abs(x))
+                    p += x * (speed - 1)
+                    self.rep.bend_rows += 1
+            errs.append(abs(1200 * math.log2(p0 / p) - 100 * want))
+        self.rep.bend_err_cents += errs
+
     def place_layer(self, lay: tuple, n: Note, r: int, d: int, timing: _Timing, gain: float, ref: float) -> None:
         """A layered note's second note (`layers`, ntplayers): the layer's loop on a 1-oscillator
         track from row r (delayed d ticks, as the pad), then its volume and slide rows."""
@@ -1066,6 +1130,9 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
 
     hyst = arr.opt("volume_hysteresis", 0.75)
     max_rise_db = arr.opt("env_max_rise_db", 1.5)
+    bends = read_bends(path) if arr.opt("pitch_bend", False) else {}
+    bend_min = arr.opt("bend_min_cents", 10.0) / 100        # a note the wheel moves less than this keeps its pitch
+    tables = song_cfg.get("period_tables")
     snap_db = arr.opt("delay_snap_db")
     snap_ms = arr.opt("delay_snap_ms") or 0.0
     halt_ghosts = arr.opt("halt_before_delayed", True)
@@ -1152,8 +1219,19 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
                 rep.ghost_moves += 1
         if pass_end is not None and r > pass_end:        # moved onto a row past the loop
             r, d = pass_end, 0
+        bend, bshift = bends.get(n.channel) if s.kind != "drum" else None, 0
+        if bend is not None and tables is not None:
+            span = bend_at(bend, n.t), *bend[1][(bend[0] > n.t) & (bend[0] < n.off)]
+            if max(abs(b) for b in span) >= bend_min:
+                bshift = round(bend_at(bend, n.t))
+                if not 0 <= note_idx + bshift < NOTES:
+                    bshift = 0
+            else:
+                bend = None
+        else:
+            bend = None
         cell = arr.grid.get(tr, r)
-        cell[0] = note_idx + 1
+        cell[0] = note_idx + bshift + 1
         silent_before = False
         if d == 0:
             cell[1], cell[2], cell[3] = si + 1, FX_VOLUME, v
@@ -1180,6 +1258,13 @@ def convert_song(path: Path, samples: list[ModSample], programs: dict, drums: di
                 arr.grid.set_effect(tr, r + 1, FX_VOLUME, v)
                 last = r + 1
         else:
+            if bend is not None:
+                # first, so the envelope's rows fit around the slides (a volume change a slide
+                # displaces waits for the next free row); only before the note-off row, whose
+                # release the envelope must be free to write
+                arr.write_bends(tr, s, note_idx + bshift, r, max(r + 1, timing.place(n.off)[0]) - 1, timing, bend,
+                                bshift, tables)
+                rep.bent += 1
             last = arr.write_envelope(tr, s, n, r, vf, timing, hyst, max_rise_db)
         track.busy = last
         if layer_notes and (lay := layer_notes.get((n.t, n.channel, n.key))):

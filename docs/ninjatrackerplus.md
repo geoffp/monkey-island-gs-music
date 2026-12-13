@@ -546,6 +546,27 @@ Tests: `test_short_notes_halve_the_rows_until_they_fit`, `test_mean_release_rows
 
 Tests: `test_plan_release_slides_down_a_fast_release_within_its_row`, `test_plan_release_plans_on_the_written_curve`, `test_release_slides_write_axy_and_end_on_the_rest`, `test_a_volume_slide_falls_on_each_tick_after_the_first`.
 
+## Pitch bend (trial `bend-per-song`, MI2, 2026-12-13)
+**Why:** MI2's MT-32 songs bend notes (docs/imuse-format.md "Pitch bend": 16,193 events, 20 of 97 songs). The extracted MIDI and the Munt references carry them; the MODs played none. 133's Elec Gtr 2 (channel 1, program 62: 26 of its 68 notes, 755 wheel events) swoops by up to 1.6 semitones (wheel −736…+144 at 512 units a semitone).
+
+**`pitch_bend = true`** (`ntpsong.read_bends`, `_Arranger.write_bends`; `bend_min_cents`, default 10): a melodic note that the wheel moves by at least `bend_min_cents` (at its onset or during it) plays the table note *nearest the wheel at its onset* (so the cell's note is up to a semitone or two off its key), then 1xy / 2xy slide rows carry its period along the wheel. Each row from the one after the note-on to the one before the note-off row gets, if its cell is free, a slide aimed at the wheel at that row's end: x = round((target period − period reached so far) / (speed − 1)), x periods on each of ticks 1..speed−1 (NTP moves the pointer into `freq_finetune` by x entries a tick, which is ProTracker's: docs/ntp-effects.md note 3). The period reached so far is tracked, so a quantized step (whole periods: about 8 cents at period 214, so up to ±1 period of residual) or a row that had no slide is made up on the next. Periods come from the sample's finetune table. The slides are written *before* the envelope, which then fits around them (an envelope row a slide takes waits for the next free row); the release is never touched (slides stop before the note-off row).
+
+**Why rows, not ticks:** a cell holds one effect and the slide rate is fixed for the row, so the wheel is followed as a polyline with a knot at each row's end. Offline (133, the wheel's own events against a knot every row_s): row 104 ms mean 5.2 c, p90 17.9 c, max 101 c; half-rows 2.4 / 8.3 / 70 c. The closed-loop version below does better than that open-loop figure because it aims at where the pitch is, not where it was meant to be.
+
+**Measured** (the build's own check: |MOD pitch − wheel| at each bent note's row ends, in cents; no audio yet):
+| Song | bent notes | slide rows | pitch error mean / p90 / max | volume rows lost |
+|---|---|---|---|---|
+| M2133 (rows 104 ms, speed 3) | 26 | 74 | 2.0 / 5.8 / 9.0 | 37 of 1,255 (3 %) |
+| M2153 | 44 | 94 | 2.6 / 7.1 / 11.9 | not counted |
+| M2211 (a detune: 0.26 semitone) | 309 | 135 | 4.5 / 8.2 / 13.4 | not counted |
+With the slides written *after* the envelope, 133 got 27 slide rows and 51 blocked by a volume (error 16.9 / 75 / 157 c): the sustain rows are mostly occupied by `Cxx`, so slides go first.
+
+**Cost on the IIgs: unmeasured.** The MOD gains 74 slide cells in 133 (no `.NTP` size change: cells aren't compressed, `docs/ntp-effects.md`); each runs `handle_slide_*` on ticks 1..speed−1 of its row for its track, plus the 2-oscillator track's two frequency writes. Not measured as cycles between tracker interrupts. Nobody has listened: previews of 133 as the DOC plays them are in `build/bench/bend2/wav/` (`base133.wav` without, `bend133.wav` with).
+
+**Not done:** Fate of Atlantis (no mode there yet), Munt-side checks of the bend scale against the audio, bends on drums (the driver doesn't bend them), bends faster than a row (an MI2 swoop over 40 ms is under half a row), and notes whose wheel is already off-centre but never moves (they take the nearest semitone and a residual of at most 50 cents, which a slide corrects only if it fits a free cell).
+
+Tests: `test_read_bends_is_512_wheel_units_a_semitone`, `test_a_bend_becomes_slide_rows_that_reach_the_wheel`, `test_without_pitch_bend_the_wheel_is_ignored`, `test_a_note_struck_off_pitch_plays_the_nearest_semitone`, `test_a_wheel_that_barely_moves_leaves_the_note_alone`.
+
 ## docsim 2.0 trials (`ds2-loops`, `ds2-pitch`, `ds2-merges`, 2026-11-13)
 The measure: `src/migs/docsim2.py`, chosen in a bake-off against listening verdicts
 (`docs/similarity-measures.md`); plan `plans/docsim2.md`. Three cumulative per-song trials,
@@ -931,6 +952,7 @@ What each option buys and costs, as measured. **Playback CPU on the IIgs is one 
 **Sample sets**
 - **`samples = "per-song"` vs `"shared"`.** *Per-song:* each `.NTP` carries only its own sounds, and free DOC RAM grows steady sounds into long raw loops (better sustains; per-song Elec Organ's 8192 B loop holds its rotary wobble). *Shared:* one bank for every song, byte-identical in each file, so a game could keep it resident (only with a custom NTP loader that keeps the instruments in DOC RAM between songs; whether that loading speed is worth building one is open, 2026-11-13); every sound gets a 512 B loop, and four attacks are shortened to fit (below). *Size:* per-song 1101 KB of `.NTP`, shared 1376 KB, because every shared file carries the whole ~54 KB bank; with a resident bank a game loads only header + patterns per song (shared patterns 516 KB). *Polyphony:* about the same (shared drops 2, audible steals 180; per-song 3, 280).
 - **`ntp_attack_bytes` (shared: Elec Organ, Sax, Acou Bass, Vibes at 1016 B).** Keeps the 16-page sound-effect reserve in the shared bank (−16 pages), at the least measured cost: log-spectral distance vs Munt over the first 0.6 s changes −0.28…+0.06 dB.
+- **`pitch_bend = true`** (trial `bend-per-song`, MI2, 2026-12-13; not heard). *Gains:* bent notes (MI2 133's Elec Gtr 2, 153, 211) follow the MIDI wheel to within about 2-5 cents mean at row ends ("Pitch bend"). *Costs:* a bent note starts on the nearest semitone to the wheel; slide cells (74 in 133) take free effect cells and push 3 % of 133's volume rows to the next free row; per-tick slide work on those tracks, **unmeasured** on the 65816.
 - **`release_rows = "mean"`** (default since 2026-11-12). A release row plays the release's mean gain over the row, so fast releases (Elec Org 2, Accordion: -20 dB in 10 ms) no longer hold full volume for a row. *Gains:* closer balance to the MT-32 (M2101, energy vs the drums: Accordion +8.1 -> +5.0 dB) and fewer steals (MI160 387 -> 300). *Cost:* none in size. Heard as "both a fidelity improvement and a stealing improvement".
 - **`row_fit = "short-notes"`** (off; per song if needed). Rows halve until the song's short notes fit. *Gains:* short notes stay short, timing error falls (MI153 12.7 -> 8.4 ms), more steals saved (MI160 -> 220). *Cost:* MI1's `.NTP` +17 % (1,436 -> 1,688 KB; MI153 +67 %). Heard as "a tiny bit better, but it doesn't pay for the inflated file size".
 - **`reserve_pages = 16`.** 4 KB of DOC kept for game sound effects; it limits loop growth (per-song) and forces the shortened shared attacks.

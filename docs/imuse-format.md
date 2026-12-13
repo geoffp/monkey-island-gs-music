@@ -93,7 +93,7 @@ MI2 has 16,193 pitch-bend events, Atlantis about 7,300; before 2026-11-17 the re
 
 ## Not followed
 - Modulation and the effect level.
-- **Pitch bend in the NTP build:** the extracted MIDI carries the bends (below), but `ntpsong.read_notes` ignores them, so the MODs play none (2026-11-17).
+- **Pitch bend in the NTP build:** the extracted MIDI carries the bends (below). The default builds ignore them (`ntpsong.read_notes`), so their MODs play none; the trial `bend-per-song` (`pitch_bend = true`, 2026-12-13) follows them with slide rows (docs/ninjatrackerplus.md "Pitch bend").
 - Hooks that wait for scripts (1,071 jumps, 120 other hooks in MI2): the game's scripts set
   them as the player moves about (MI2's Woodtick song, sound 100, switches tracks per
   building). What is extracted is the song before any such change.

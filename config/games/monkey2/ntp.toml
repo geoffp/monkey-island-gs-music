@@ -192,3 +192,12 @@ docsim2_fine_weight = 1.0    # decaying sounds: compare 0.15 s blocks through th
 [modes.vel-per-song]
 base = "inst-per-song"
 median_velocity = true
+
+# Trial (2026-12-13): pitch bend. MI2's MT-32 songs bend notes (docs/imuse-format.md "Pitch bend";
+# 133's Elec Gtr 2 swoops up to 1.6 semitones); the MODs played none. A bent note plays the semitone
+# nearest the wheel at its onset, then 1xy/2xy slide rows in the cells the volume rows leave free
+# carry its period along the wheel, row by row (docs/ninjatrackerplus.md "Pitch bend").
+[modes.bend-per-song]
+base = "inst-per-song"
+pitch_bend = true
+bend_min_cents = 10.0     # a note the wheel moves less than this keeps its pitch

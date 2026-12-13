@@ -10,7 +10,7 @@ import pytest
 
 from migs import ntpsamples as smp
 from migs import ntpsong as sg
-from ntp_fixtures import fake_sample, midi_song
+from ntp_fixtures import fake_sample, midi_song, synthetic_tables
 
 BASE = {"rows_per_unit": 2, "speed": 3, "quantize": 0.0}      # each test adds or overrides what it needs
 
@@ -828,3 +828,80 @@ def test_release_slides_write_axy_and_end_on_the_rest(tmp_path):
             assert rep.speed > 3 and rep.row_ms / rep.speed <= 25 + 1e-9
             # every release ends at 0 on the rest, so the track reads as idle
             assert sum(1 for c in cells if c[1] == 2 and c[2:] == [sg.FX_VOLUME, 0]) == 3
+
+
+# --- pitch bend (pitch_bend) -------------------------------------------------------
+
+def _bent_song(tmp_path, wheel_events, length=480):
+    """A held note on channel 1 (key 60; 120 ticks per beat at 500000 µs: 240 ticks a second) from
+    tick 0 for `length` ticks, with pitch-wheel `wheel_events` [(tick, value)] (those at tick 0
+    come before the note-on)."""
+    import mido
+    ev = [("program_change", 0, dict(program=9)), ("note_on", 0, dict(note=60, velocity=100)),
+          ("note_off", length, dict(note=60, velocity=0))]
+    ev += [("pitchwheel", tick, dict(pitch=v)) for tick, v in wheel_events]
+    order = {"program_change": 0, "pitchwheel": 1, "note_on": 2, "note_off": 3}
+    ev.sort(key=lambda e: (e[1], order[e[0]]))
+    out, at = [], 0
+    for kind, tick, kw in ev:
+        out.append(mido.Message(kind, channel=1, time=tick - at, **kw))
+        at = tick
+    return midi_song(tmp_path, out)
+
+
+def test_read_bends_is_512_wheel_units_a_semitone(tmp_path):
+    p = _bent_song(tmp_path, [(0, 0), (60, 512), (120, -1024)])
+    t, st = sg.read_bends(p)[1]
+    assert list(st) == [0.0, 1.0, -2.0] and list(t) == pytest.approx([0.0, 0.25, 0.5])
+    assert sg.bend_at((t, st), -0.1) == 0.0 and sg.bend_at((t, st), 0.3) == 1.0     # holds until the next event
+    assert sg.bend_at((t, st), 5.0) == -2.0
+
+
+def _bend_cfg(on=True):
+    return {**BASE, "oscillators": 31, "unit_ticks": 30, "phase_ticks": 0, "pitch_bend": on,
+            "period_tables": synthetic_tables()}
+
+
+def _slides(grid):
+    return [(r, c[2], c[3]) for cells in grid.cells for r, c in sorted(cells.items()) if c[2] in (1, 2)]
+
+
+def test_a_bend_becomes_slide_rows_that_reach_the_wheel(tmp_path):
+    # the wheel rises two semitones across the note (120 ticks: 0.5 s of the 2 s note)
+    p = _bent_song(tmp_path, [(0, 0), (120, 1024)], length=480)
+    s, cfg = fake_sample(), _bend_cfg()
+    grid, _, rep = sg.convert_song(p, [s], {9: 0}, {}, cfg, dict(cfg))
+    slides = _slides(grid)
+    assert rep.bent == 1 and rep.bend_rows == len(slides) > 0
+    assert all(eff == 1 for _, eff, _ in slides)                        # 1xy: the period falls, the pitch rises
+    note_row = next(r for cells in grid.cells for r, c in cells.items() if c[0])
+    # the note keeps its table note and the slides sum to two semitones of period
+    periods = cfg["period_tables"][0]
+    idx = s.base_note
+    total = sum(par * (rep.speed - 1) for _, _, par in slides)
+    assert total == pytest.approx(periods[idx] * (1 - 2 ** (-2 / 12)), abs=2 * (rep.speed - 1))
+    assert max(rep.bend_err_cents) < 25 and note_row < slides[0][0]
+
+
+def test_without_pitch_bend_the_wheel_is_ignored(tmp_path):
+    p = _bent_song(tmp_path, [(0, 0), (120, 1024)])
+    cfg = _bend_cfg(on=False)
+    grid, _, rep = sg.convert_song(p, [fake_sample()], {9: 0}, {}, cfg, dict(cfg))
+    assert _slides(grid) == [] and rep.bent == 0
+
+
+def test_a_note_struck_off_pitch_plays_the_nearest_semitone(tmp_path):
+    # the wheel sits at -0.9 semitone when the note starts, then returns to 0
+    p = _bent_song(tmp_path, [(0, -464), (60, 0)])
+    s, cfg = fake_sample(), _bend_cfg()
+    grid, _, rep = sg.convert_song(p, [s], {9: 0}, {}, cfg, dict(cfg))
+    first = next(c for cells in grid.cells for _, c in sorted(cells.items()) if c[0])
+    assert first[0] == s.base_note                                  # the cell's table note is 1-based: base + 1 is the key itself, so this is one down
+    assert rep.bent == 1
+
+
+def test_a_wheel_that_barely_moves_leaves_the_note_alone(tmp_path):
+    p = _bent_song(tmp_path, [(0, 0), (60, 20)])                       # 0.04 semitone
+    cfg = _bend_cfg()
+    grid, _, rep = sg.convert_song(p, [fake_sample()], {9: 0}, {}, cfg, dict(cfg))
+    assert rep.bent == 0 and _slides(grid) == []
