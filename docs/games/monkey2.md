@@ -17,9 +17,10 @@ Both are in `game.toml`'s `[md5]`. The folder also holds `monkey2.exe` and the s
 ## Where the music is
 - The index's sound directory (`DSOU`) has 254 entries, 199 used. 142 sounds have a `ROL `
   (MT-32) part.
-- **Music:** the `ROL ` sounds from 100 on with at least 40 notes and 8 s of playing
-  (`game.toml` `[music]`, a decision): **97 songs**, 64 looping, 33 playing once, no
-  byte-identical copies. Below 100 are effects (spits, burps, the foghorn: they carry most
+- **Music:** the `ROL ` sounds with at least 40 notes and 8 s of playing, or any length if
+  they loop (`game.toml` `[music]`, a decision): **100 songs**, 67 looping, no
+  byte-identical copies (97 until 2026-12-14, when 28, a 19 s loop in "le-dynomi", and the
+  short loops 196 and 203 came in). Until then: Below 100 are effects (spits, burps, the foghorn: they carry most
   of the custom timbres); the cut drops 30 ROL sounds from 100 on, all cues under 8 s or with under 40 notes (113,
   124, 129, 130, 156, 158, 163, 167, 168, 175, 183-192, 196, 203, 204, 206, 207, 221,
   223-226; 130 plays no note before its loop, 167 is 21 s with 30 notes).

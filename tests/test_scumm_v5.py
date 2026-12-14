@@ -166,3 +166,16 @@ def test_an_unnamed_song_is_titled_by_the_room_that_plays_it():
     assert songs[0].stem == "100-woodtick" and songs[0].title == "T5 sound 100 (room woodtick)"
     assert songs[3].stem == "103-theme"
     assert "101 = \"scabb-isl\"" in em.rooms_toml(songs)
+
+
+def test_a_short_loop_is_music_when_loops_any_length(tmp_path, monkeypatch):
+    """A loop plays until a script stops it, so its length doesn't make it a stinger."""
+    import dataclasses
+    rol = ti.song([(0, ti.alloc(2, program=5)), *[e for k in range(40) for e in ti.note(10 + 20 * k, 2, 40)]])
+    g = v5_game(tmp_path, rol)
+    music = {"min_notes": 40, "min_seconds": 60.0}
+    ids = lambda music: [s.sound_id for s in em.load_songs_v5(g, {}, music, label="T5")[0]]   # noqa: E731
+    assert ids(music) == [] and ids({**music, "loops_any_length": True}) == []      # short, no loop
+    read = imuse.read
+    monkeypatch.setattr(em.imuse, "read", lambda d, i: (lambda t, ig: (dataclasses.replace(t, loops=True), ig))(*read(d, i)))
+    assert ids(music) == [] and ids({**music, "loops_any_length": True}) == [3]

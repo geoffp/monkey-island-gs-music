@@ -418,7 +418,8 @@ def game_timbres(game: scumm_v5.Game) -> list[imuse.Timbre]:
 def load_songs_v5(game: scumm_v5.Game, names: dict[str, str], music: dict, *, label: str,
                   warn: Callable[[str], None] | None = None) -> tuple[list[Song], list[imuse.Timbre]]:
     """The ROL sounds that are music: ids `music["first_id"]` (default 0) to `last_id`
-    (default all), with at least `min_notes` notes and `min_seconds` of playing (game.toml
+    (default all), with at least `min_notes` notes and `min_seconds` of playing, or any length
+    when it loops and `[music] loops_any_length` is set (a loop plays until stopped) (game.toml
     [music]). Byte-identical copies are listed as the first one's `duplicates`, as for v4."""
     timbres = game_timbres(game)
     ids = {tb.key: 128 + i for i, tb in enumerate(timbres)}
@@ -445,7 +446,8 @@ def load_songs_v5(game: scumm_v5.Game, names: dict[str, str], music: dict, *, la
         song = Song(sound_id=sid, duplicates=[], name=names.get(str(sid), ""), track=track,
                     resource_room=res.room, resource_disk=1, resource_offset=res.offset, size=len(rol),
                     label=label, source=f"room {res.room} offset {res.offset} (SOUN, ROL part)", ignored=ignored)
-        if sum(e.kind == Kind.NOTE_ON for e in track.events) < min_notes or song.seconds < min_s:
+        short = song.seconds < min_s and not (track.loops and music.get("loops_any_length", False))
+        if sum(e.kind == Kind.NOTE_ON for e in track.events) < min_notes or short:
             continue
         by_hash[h] = song
     songs = sorted(by_hash.values(), key=lambda s: s.sound_id)
