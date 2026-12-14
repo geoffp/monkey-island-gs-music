@@ -13,7 +13,9 @@ label = "MI2"                    # titles: song "MI2 100", MIDI "MI2 sound 100",
 # the 100-odd sounds an iMUSE game plays (docs/ninjatrackerplus.md, "Songs with too many sounds").
 # shot-per-song and vel-per-song are the 2026-12-12 listening trials (MI1 promoted both; see
 # docs/ninjatrackerplus.md); slides-per-song stays off the disk while they're on it: four
-# folders don't fit in the 32 MB cap. Put it back when the trials are retired.
+# folders don't fit in the 32 MB cap. Put it back when the trials are retired. bend-per-song
+# (2026-12-13) waits for a free folder too: `tools/ntp_bench.sh` or `ntpmod --samples
+# bend-per-song` build it.
 ntp_variants = "inst-per-song shot-per-song vel-per-song"
 
 # The release this config was tuned on (ScummVM scumm-md5.h: monkey2, English, DOS).

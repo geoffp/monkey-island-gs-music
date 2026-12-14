@@ -1336,10 +1336,11 @@ def _build_song_quiet(job: SongJob) -> tuple[object, str | None]:
         song_cfg = {**song_cfg, "period_tables": tables}         # (write_bends reads the slides' periods)
     grid, patterns, rep = plan_tracks(song.path, samples, programs, drums, cfg, song_cfg, cc7)
     if rep.bent:
-        e = np.array(rep.bend_err_cents)
-        print(f"{name}: pitch bend: {rep.bent} notes follow the wheel, {rep.bend_rows} slide rows, "
-              f"{rep.bend_blocked} blocked by a volume; pitch error mean {e.mean():.1f} c, p90 {np.percentile(e, 90):.1f} c, "
-              f"max {e.max():.1f} c at {len(e)} row ends")
+        e = np.array(rep.bend_err_cents)        # (empty when every bent note is shorter than two rows)
+        err = (f"pitch error mean {e.mean():.1f} c, p90 {np.percentile(e, 90):.1f} c, max {e.max():.1f} c "
+               f"at {len(e)} row ends" if len(e) else "no row ends to check")
+        print(f"{name}: pitch bend: {rep.bent} notes follow the wheel, {rep.bend_rows} slide rows "
+              f"({rep.bend_blocked} blocked by another effect), {rep.bend_displaced} volume steps moved later; {err}")
     if layers:
         print(f"{name}: layers {rep.layered} notes placed, {rep.layer_dropped} without a track")
     if line := tuning_report(samples, rep.played, tables):

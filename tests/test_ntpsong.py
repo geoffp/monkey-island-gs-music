@@ -905,3 +905,79 @@ def test_a_wheel_that_barely_moves_leaves_the_note_alone(tmp_path):
     cfg = _bend_cfg()
     grid, _, rep = sg.convert_song(p, [fake_sample()], {9: 0}, {}, cfg, dict(cfg))
     assert rep.bent == 0 and _slides(grid) == []
+
+
+def test_bends_at_speed_one_write_nothing_and_do_not_fail(tmp_path):
+    # 1xy/2xy run on ticks 1..speed-1: at speed 1 there is no tick to slide on
+    p = _bent_song(tmp_path, [(0, 0), (120, 1024)])
+    cfg = {**_bend_cfg(), "speed": 1}
+    grid, _, rep = sg.convert_song(p, [fake_sample()], {9: 0}, {}, cfg, dict(cfg))
+    assert rep.speed == 1 and _slides(grid) == [] and rep.bent == 0
+
+
+def test_a_bent_note_shorter_than_two_rows_has_no_rows_to_check(tmp_path):
+    # rows are 62.5 ms; the note lasts 25 ticks (104 ms): no row between its onset and its note-off row
+    p = _bent_song(tmp_path, [(0, 0), (10, 1024)], length=25)
+    cfg = _bend_cfg()
+    grid, _, rep = sg.convert_song(p, [fake_sample()], {9: 0}, {}, cfg, dict(cfg))
+    assert rep.bent == 1 and rep.bend_err_cents == [] and _slides(grid) == []
+
+
+def test_a_one_shots_slides_end_with_its_sample(tmp_path):
+    # a 0.3 s one-shot held 2 s: the track is free once the sample ends, so its slides must end there
+    p = _bent_song(tmp_path, [(12 * i, 50 * i) for i in range(21)], length=480)   # a ramp over 1 s
+    s, cfg = fake_sample(), _bend_cfg()
+    s.loop_len, s.loop_start, s.seconds = 0, 0, 0.3
+    grid, _, rep = sg.convert_song(p, [s], {9: 0}, {}, cfg, dict(cfg))
+    timing = sg._timing(sg.read_notes(p)[0], cfg, cfg, sg.read_timebase(p))
+    end_row = timing.place(0.3)[0]
+    assert rep.bent == 1 and _slides(grid) and all(r < end_row for r, _, _ in _slides(grid))
+
+
+def test_a_delayed_notes_velocity_row_stays_free_of_slides(tmp_path):
+    # the note starts a tick into its row, at the sample's default volume: the next row's Cxx fixes it
+    import mido
+    ev = [mido.Message("program_change", channel=1, program=9),
+          mido.Message("note_on", channel=1, note=60, velocity=127, time=5),
+          mido.Message("pitchwheel", channel=1, pitch=1024, time=10),
+          mido.Message("note_off", channel=1, note=60, velocity=0, time=300)]
+    p = midi_song(tmp_path, ev)
+    s, cfg = fake_sample(), {**_bend_cfg(), "unit_ticks": 30, "phase_ticks": 0}
+    s.default_volume = 10
+    grid, _, rep = sg.convert_song(p, [s], {9: 0}, {}, cfg, dict(cfg))
+    cells = next(c for c in grid.cells if any(x[0] for x in c.values()))
+    r = next(row for row, c in sorted(cells.items()) if c[0])
+    assert cells[r][2] == 0xE and rep.vel_default == 1                 # delayed (EDx), at the default volume
+    assert cells[r + 1][2] == sg.FX_VOLUME and rep.bent == 1 and _slides(grid)
+
+
+def test_played_records_the_table_note_the_cell_plays(tmp_path):
+    p = _bent_song(tmp_path, [(0, -1024), (60, 0)])                     # two semitones down at the onset
+    s, cfg = fake_sample(), _bend_cfg()
+    grid, _, rep = sg.convert_song(p, [s], {9: 0}, {}, cfg, dict(cfg))
+    assert rep.played == {(0, s.base_note - 2, 60): 1}
+    first = next(c for cells in grid.cells for _, c in sorted(cells.items()) if c[0])
+    assert first[0] == s.base_note - 2 + 1
+
+
+def test_a_slide_moves_the_period_no_further_than_ntp_does():
+    # the tracked period stops at NTP's table ends, so the reported error is what plays
+    arr = sg._Arranger([fake_sample()], _bend_cfg(), _bend_cfg(), sg.Report())
+    tr = arr.new_track("melodic")
+    s = fake_sample()
+    tables = {0: [sg.NTP_PERIOD_MIN + 1] * 72}
+    timing = sg._Timing(row_s=0.1, speed=3, tempo=75, shift=0.0, quantize=0.0)
+    wheel = (np.array([0.0]), np.array([24.0]))                         # two octaves up: past the table
+    arr.write_bends(tr, s, 0, 1, 5, timing, wheel, 0, tables)
+    assert min(arr.rep.bend_err_cents) > 1000                            # it can't get there, and says so
+
+
+def test_the_loop_seam_drops_a_bends_slides():
+    cfg = {**_bend_cfg(), "oscillators": 31}
+    arr = sg._Arranger([fake_sample()], cfg, cfg, sg.Report())
+    tr = arr.new_track("melodic")
+    arr.grid.get(tr, 2)[:] = [31, 1, sg.FX_VOLUME, 40]                  # a note in the pass
+    arr.grid.get(tr, 10)[:] = [0, 0, sg.FX_PORTA_UP, 3]                 # its slide past the end (rows 1..9)
+    arr.grid.get(tr, 11)[:] = [0, 0, sg.FX_VOLUME, 0]                   # and its release
+    arr.seam(1, 10)
+    assert all(c[2] not in (sg.FX_PORTA_UP, sg.FX_PORTA_DOWN) for c in arr.grid.cells[tr].values())
