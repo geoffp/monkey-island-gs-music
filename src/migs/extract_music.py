@@ -16,10 +16,10 @@ ASCII characters, since the NTP build makes them the MOD's title):
   [names]
   160 = "Opening Theme"
 
-SCUMM v5 songs without a name are labelled with the name of the room their data is stored in
-(the index's `RNAM`: "woodtick"), unless that room holds more than `[music] room_names_max`
-songs (a room used to pack music away, MI2's "le-dock"; 0 or unset: no room names). Those
-names go to <out>/rooms.toml, which titles read (migs.games.GameInfo.song_title).
+SCUMM v5 songs without a name are labelled with the name of the room they play in (the
+index's `RNAM`: "woodtick"), found from the room scripts that start them (scumm_v5_script;
+`label_by_room`). Those names go to <out>/rooms.toml, which titles read
+(migs.games.GameInfo.song_title).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from pathlib import Path
 
 import mido
 
-from . import games, imuse, mt32, ro, scumm_v5
+from . import games, imuse, mt32, ro, scumm_v5, scumm_v5_script
 from .ro import Kind
 from .scumm_v4 import HEADER, Game
 from .tomlout import toml_str
@@ -56,7 +56,8 @@ class Song:
     label: str = ""              # the game's label (game.toml), for titles: "MI1 sound 160"
     source: str = ""             # where the data is, for the patch notes (default: a v4 disk)
     ignored: dict[str, int] = field(default_factory=dict)   # iMUSE: what was not followed
-    room_name: str = ""          # v5: the name of the room its data is in, when it has no name
+    room_name: str = ""          # v5: the name of the room it plays in, when it has no name
+    play_room: int = 0           # v5: that room's number
 
     @property
     def stem(self) -> str:
@@ -448,18 +449,48 @@ def load_songs_v5(game: scumm_v5.Game, names: dict[str, str], music: dict, *, la
             continue
         by_hash[h] = song
     songs = sorted(by_hash.values(), key=lambda s: s.sound_id)
-    label_by_room(songs, game.room_names, music.get("room_names_max", 0))
+    label_by_room(songs, game.room_names, play_rooms(game), started_in(game))
     return songs, timbres
 
 
-def label_by_room(songs: list[Song], names: dict[int, str], most: int) -> None:
-    """Give each song without a name its storage room's name, when that room holds at most
-    `most` of the songs: a room holding many is where music was packed, not where it plays."""
-    per_room = Counter(s.resource_room for s in songs)
+def play_rooms(game: scumm_v5.Game) -> dict[int, Counter]:
+    """Sound id -> how often each room's own scripts (LSCR, ENCD, EXCD, object VERB code) start
+    it with a constant (startSound, startMusic, iMUSE start or queued start). Global scripts
+    (SCRP) are left out: they run wherever they're called from, not in the room storing them."""
+    rooms: dict[int, Counter] = defaultdict(Counter)
+    for b in scumm_v5_script.script_blocks(game):
+        if b.kind == "SCRP":
+            continue
+        for c in scumm_v5_script.sound_calls(b.code):
+            if c.is_start and isinstance(c.sound, int):
+                rooms[c.sound][b.room] += 1
+    return rooms
+
+
+def started_in(game: scumm_v5.Game) -> dict[int, set[int]]:
+    """Sound id -> every room whose LFLF holds a script that starts it with a constant (SCRP too)."""
+    rooms: dict[int, set[int]] = defaultdict(set)
+    for b in scumm_v5_script.script_blocks(game):
+        for c in scumm_v5_script.sound_calls(b.code):
+            if c.is_start and isinstance(c.sound, int):
+                rooms[c.sound].add(b.room)
+    return rooms
+
+
+def label_by_room(songs: list[Song], names: dict[int, str], local: dict[int, Counter],
+                  anywhere: dict[int, set[int]]) -> None:
+    """Give each song without a name the name of the room it plays in: the room its data is
+    stored in, unless no script stored there starts it while some room's own scripts do (MI2
+    107, stored in "le-dock", starts on entering "scabb-isl"); then the room whose own scripts
+    start it most (ties: the lowest number). Songs no script starts by number keep their
+    storage room: the ones the scripts pick at random play there (MI2 131-150, "le-dock")."""
     for s in songs:
-        name = names.get(s.resource_room, "")
-        if not s.name and name and per_room[s.resource_room] <= most and name.isascii() and name.isprintable():
-            s.room_name = name
+        room = s.resource_room
+        if room not in anywhere.get(s.sound_id, ()) and local.get(s.sound_id):
+            room = min(local[s.sound_id].items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        name = names.get(room, "")
+        if not s.name and name and name.isascii() and name.isprintable():
+            s.room_name, s.play_room = name, room
 
 
 def timbres_toml(timbres: list[imuse.Timbre], gm: dict[str, int]) -> str:
@@ -474,9 +505,9 @@ def timbres_toml(timbres: list[imuse.Timbre], gm: dict[str, int]) -> str:
 
 
 def rooms_toml(songs: list[Song]) -> str:
-    """Each song's storage room's name, for titles where song_names.toml has none (build output)."""
-    out = ["# The room each unnamed song's data is stored in (the index's RNAM), generated by",
-           "# migs.extract_music; titles use it after song_names.toml ([music] room_names_max).", "", "[rooms]"]
+    """The name of the room each song plays in, for titles where song_names.toml has none (build output)."""
+    out = ["# The room each unnamed song plays in (the index's RNAM), generated by",
+           "# migs.extract_music; titles use it after song_names.toml.", "", "[rooms]"]
     out += [f"{s.sound_id} = {toml_str(s.room_name)}" for s in songs if s.room_name]
     return "\n".join(out) + "\n"
 

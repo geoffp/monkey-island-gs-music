@@ -26,7 +26,7 @@ def rnam(names: dict[int, str]) -> bytes:
 
 def v5_game(tmp_path, rol: bytes, sound_id=3, names=None):
     """index (DSOU) + data (LECF: LOFF, one LFLF with a ROOM and the sound), XOR 0x69."""
-    room = blk(b"ROOM", bytes(16))
+    room = blk(b"ROOM", blk(b"RMHD", bytes(8)))         # a room header, no scripts
     soun = blk(b"SOUN", blk(b"SOU ", blk(b"ADL ", b"\x01\x02", False) + blk(b"ROL ", rol, False)))
     loff_len = 8 + 1 + 5
     room_at = 8 + loff_len + 8                     # LECF header, LOFF, LFLF header
@@ -154,13 +154,15 @@ def _songs(rooms):
                     resource_offset=0, size=0, label="T5") for i, (r, n) in enumerate(rooms, 100)]
 
 
-def test_an_unnamed_song_takes_its_rooms_name_unless_the_room_packs_many():
-    songs = _songs([(1, ""), (2, ""), (2, ""), (2, ""), (3, "Theme"), (4, "")])
-    em.label_by_room(songs, {1: "woodtick", 2: "le-dock", 3: "bar"}, most=2)
-    assert [s.room_name for s in songs] == ["woodtick", "", "", "", "", ""]
+def test_an_unnamed_song_is_titled_by_the_room_that_plays_it():
+    """Its storage room, unless no script there starts it and some room's own scripts do."""
+    from collections import Counter
+    songs = _songs([(1, ""), (2, ""), (2, ""), (3, "Theme"), (2, "")])
+    names = {1: "woodtick", 2: "le-dock", 3: "bar", 4: "scabb-isl", 5: "shore"}
+    local = {100: Counter({4: 1}), 101: Counter({5: 1, 4: 1}), 102: Counter({4: 2}), 103: Counter({4: 1})}
+    anywhere = {100: {1, 4}, 101: {4, 5}, 102: {2, 4}, 103: {4}}
+    em.label_by_room(songs, names, local, anywhere)
+    assert [s.room_name for s in songs] == ["woodtick", "scabb-isl", "le-dock", "", "le-dock"]
     assert songs[0].stem == "100-woodtick" and songs[0].title == "T5 sound 100 (room woodtick)"
-    assert songs[4].stem == "104-theme"
-    off = _songs([(1, "")])
-    em.label_by_room(off, {1: "woodtick"}, most=0)
-    assert off[0].room_name == ""
-    assert "100 = \"woodtick\"" in em.rooms_toml(songs)
+    assert songs[3].stem == "103-theme"
+    assert "101 = \"scabb-isl\"" in em.rooms_toml(songs)

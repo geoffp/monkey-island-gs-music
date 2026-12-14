@@ -90,6 +90,7 @@ class Game:
         self.dir = Path(directory_)
         index = xor(_file(self.dir, "000").read_bytes())
         self.sounds = directory(index, b"DSOU")
+        self.scripts = directory(index, b"DSCR") if any(b.tag == b"DSCR" for b in blocks(index)) else []
         self.room_names = room_names(index)
         self.data = xor(_file(self.dir, "001").read_bytes())
         lecf = block_at(self.data, 0)
