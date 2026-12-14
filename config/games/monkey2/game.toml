@@ -29,6 +29,10 @@ ntp_variants = "inst-per-song shot-per-song vel-per-song"
 first_id = 100
 min_notes = 40
 min_seconds = 8.0
+# Unnamed songs are titled by the room their data is stored in ("MI2 101 woodtick"),
+# unless that room holds more than this many songs: then it's where music was packed away
+# (MI2: "le-dock" 23, "storage" 9), not where it plays. A decision (2026-12-13).
+room_names_max = 8
 
 # The MT-32 driver's start-up SysEx (ScummVM IMuseDriver_MT32::initDevice, the "old system"
 # of MI2 and Indy4, ref/scummvm/engines/scumm/imuse/drivers/midi.cpp), as Roland DT1 messages

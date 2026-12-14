@@ -19,7 +19,12 @@ def blk(tag: bytes, body: bytes, header_in_size=True) -> bytes:
     return tag + struct.pack(">I", len(body) + (8 if header_in_size else 0)) + body
 
 
-def v5_game(tmp_path, rol: bytes, sound_id=3):
+def rnam(names: dict[int, str]) -> bytes:
+    return blk(b"RNAM", b"".join(bytes([r]) + bytes(c ^ 0xFF for c in n.encode().ljust(9, b"\0"))
+                                 for r, n in names.items()) + b"\x00")
+
+
+def v5_game(tmp_path, rol: bytes, sound_id=3, names=None):
     """index (DSOU) + data (LECF: LOFF, one LFLF with a ROOM and the sound), XOR 0x69."""
     room = blk(b"ROOM", bytes(16))
     soun = blk(b"SOUN", blk(b"SOU ", blk(b"ADL ", b"\x01\x02", False) + blk(b"ROL ", rol, False)))
@@ -31,7 +36,7 @@ def v5_game(tmp_path, rol: bytes, sound_id=3):
     n = sound_id + 1
     rooms, offs = [0] * n, [0] * n
     rooms[sound_id], offs[sound_id] = 1, len(room)
-    index = blk(b"RNAM", b"\x00") + blk(b"DSOU", struct.pack("<H", n) + bytes(rooms) + struct.pack(f"<{n}I", *offs))
+    index = rnam(names or {}) + blk(b"DSOU", struct.pack("<H", n) + bytes(rooms) + struct.pack(f"<{n}I", *offs))
     (tmp_path / "game.000").write_bytes(scumm_v5.xor(index))
     (tmp_path / "game.001").write_bytes(scumm_v5.xor(data))
     return scumm_v5.Game(tmp_path)
@@ -135,3 +140,27 @@ def test_a_drivers_rhythm_setup_adds_rhythm_keys():
 def test_track_seconds_follow_tempo_changes():
     t = ro.Track(ppqn=480, tempo_us=500_000, tempos=[(960, 250_000)])
     assert em.track_seconds(t, 960) == pytest.approx(1.0) and em.track_seconds(t, 1920) == pytest.approx(1.5)
+
+
+def test_room_names_are_9_bytes_xor_ff_after_the_room_number(tmp_path):
+    """ScummVM resource.cpp, RNAM (pre-HE): room byte, 9 bytes XOR 0xFF, NUL-padded; room 0 ends."""
+    g = v5_game(tmp_path, b"MThd", names={1: "woodtick", 7: "le-dock-xy"[:9]})
+    assert g.room_names == {1: "woodtick", 7: "le-dock-x"}
+    assert scumm_v5.room_names(blk(b"DSOU", bytes(2))) == {}
+
+
+def _songs(rooms):
+    return [em.Song(sound_id=i, duplicates=[], name=n, track=None, resource_room=r, resource_disk=1,
+                    resource_offset=0, size=0, label="T5") for i, (r, n) in enumerate(rooms, 100)]
+
+
+def test_an_unnamed_song_takes_its_rooms_name_unless_the_room_packs_many():
+    songs = _songs([(1, ""), (2, ""), (2, ""), (2, ""), (3, "Theme"), (4, "")])
+    em.label_by_room(songs, {1: "woodtick", 2: "le-dock", 3: "bar"}, most=2)
+    assert [s.room_name for s in songs] == ["woodtick", "", "", "", "", ""]
+    assert songs[0].stem == "100-woodtick" and songs[0].title == "T5 sound 100 (room woodtick)"
+    assert songs[4].stem == "104-theme"
+    off = _songs([(1, "")])
+    em.label_by_room(off, {1: "woodtick"}, most=0)
+    assert off[0].room_name == ""
+    assert "100 = \"woodtick\"" in em.rooms_toml(songs)

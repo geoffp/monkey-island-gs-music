@@ -55,6 +55,16 @@ def test_a_song_with_a_name_is_titled_by_it():
     assert games.load("monkey", ROOT).song_title(160) == "Opening Theme"
 
 
+def test_an_unnamed_song_is_titled_by_its_storage_room(tmp_path):
+    """The extraction's rooms.toml adds the room to "<label> <id>"; a song_names name wins."""
+    g = games.parse("tg", GOOD.format(md5="0" * 32), tmp_path)
+    (g.build_dir / "extracted").mkdir(parents=True)
+    (g.build_dir / "extracted/rooms.toml").write_text('[rooms]\n101 = "woodtick"\n9 = "a3-center"\n')
+    g = dataclasses.replace(g, song_names=games.parse_names("tg", '[names]\n9 = "Opening Theme"\n'))
+    assert g.song_title(101) == "TG1 101 woodtick" and g.room_name("101") == "woodtick"
+    assert g.song_title("009") == "Opening Theme" and g.song_title(150) == "TG1 150"
+
+
 @pytest.mark.parametrize("text", ['[names]\n1 = "A name far longer than twenty"', '[names]\n1 = "Mêlée Island"',
                                   '[names]\nx = "Name"', '[names]\n1 = ""'])
 def test_a_song_name_must_fit_a_mod_title(text):
