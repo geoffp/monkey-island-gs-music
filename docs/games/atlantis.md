@@ -17,9 +17,12 @@ this page holds what is true of this game only. Verified against the game data o
 ## Where the music is
 - The sound directory has 250 entries, 207 used; 204 sounds have a `ROL ` (MT-32) part
   (148 with `ADL `, 52 with `ADL ` and `SPK `, 4 `ROL ` only; 3 are Sound Blaster only).
-- **Music:** the `ROL ` sounds up to 169 with at least 40 notes and 8 s of playing
-  (`game.toml` `[music]`, a decision): **113 songs**, 77 looping. Sounds 170 on are effects
-  (one note or a few, each with its own custom timbre: clicks, splashes, shots).
+- **Music:** the `ROL ` sounds with at least 40 notes and 8 s of playing, or any length if
+  they loop (`game.toml` `[music]`, a decision): **122 songs**, 86 looping (113 until
+  2026-12-14, when short busy loops 52, 77, 106, 107, 109, 136 and 178, 183, 203 above the
+  old cut at 169 came in: the room scripts start them, `docs/scumm-v5-resources.md`). Most
+  sounds from 170 on are effects (one note or a few, each with its own custom timbre:
+  clicks, splashes, shots).
 - **Custom timbres:** 52 distinct (`build/atlantis/extracted/timbres.toml`); the songs use
   ten: Arabongo, Big Drum, Fire Pit (both also in MI2), Mellow Str, applause, boom15,
   cb tpt 2, crash, squirel, street. Their GM equivalents (`game.toml` `[mt32] timbre_gm`)

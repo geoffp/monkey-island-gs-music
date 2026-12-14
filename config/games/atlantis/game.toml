@@ -18,12 +18,14 @@ ntp_variants = "inst-per-song slides-per-song"
 "ATLANTIS.000" = "182344899c2e2998fca0bebcd82aa81a"
 "ATLANTIS.001" = "4c8e73ac88f522b3452b37a607240190"
 
-# Which sounds are music: the ROL sounds up to 169 (170 on are effects: clicks, splashes,
-# shots), with at least 40 notes and 8 s of playing. A decision (2026-11-11).
+# Which sounds are music: the ROL sounds with at least 40 notes and 8 s of playing, or of any
+# length if they loop (a loop plays until a script stops it). A decision (2026-11-11; on
+# 2026-12-14 the loops, and no id cut: 178, 183, 203 above 169 are music; the effects there
+# fall to the note count). 122 sounds pass.
 [music]
-last_id = 169
 min_notes = 40
 min_seconds = 8.0
+loops_any_length = true
 
 # The MT-32 driver's start-up SysEx: Atlantis uses the same iMUSE MT-32 driver generation as
 # MI2 (ScummVM IMuseDriver_MT32::initDevice, "old system", MI2 and Indy4); see

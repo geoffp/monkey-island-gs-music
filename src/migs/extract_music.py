@@ -15,6 +15,11 @@ Song names come from the game's optional song_names.toml (config/games/<game>/; 
 ASCII characters, since the NTP build makes them the MOD's title):
   [names]
   160 = "Opening Theme"
+
+SCUMM v5 songs without a name are labelled with the name of the room they play in (the
+index's `RNAM`: "woodtick"), found from the room scripts that start them (scumm_v5_script;
+`label_by_room`). Those names go to <out>/rooms.toml, which titles read
+(migs.games.GameInfo.song_title).
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ from pathlib import Path
 
 import mido
 
-from . import games, imuse, mt32, ro, scumm_v5
+from . import games, imuse, mt32, ro, scumm_v5, scumm_v5_script
 from .ro import Kind
 from .scumm_v4 import HEADER, Game
 from .tomlout import toml_str
@@ -51,15 +56,18 @@ class Song:
     label: str = ""              # the game's label (game.toml), for titles: "MI1 sound 160"
     source: str = ""             # where the data is, for the patch notes (default: a v4 disk)
     ignored: dict[str, int] = field(default_factory=dict)   # iMUSE: what was not followed
+    room_name: str = ""          # v5: the name of the room it plays in, when it has no name
+    play_room: int = 0           # v5: that room's number
 
     @property
     def stem(self) -> str:
-        slug = re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’]", "", self.name.lower())).strip("-")
+        slug = re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’]", "", (self.name or self.room_name).lower())).strip("-")
         return f"{self.sound_id:03d}" + (f"-{slug}" if slug else "")
 
     @property
     def title(self) -> str:
-        return f"{self.label} sound {self.sound_id}".lstrip() + (f": {self.name}" if self.name else "")
+        return f"{self.label} sound {self.sound_id}".lstrip() + (
+            f": {self.name}" if self.name else f" (room {self.room_name})" if self.room_name else "")
 
     @property
     def seconds(self) -> float:
@@ -410,7 +418,8 @@ def game_timbres(game: scumm_v5.Game) -> list[imuse.Timbre]:
 def load_songs_v5(game: scumm_v5.Game, names: dict[str, str], music: dict, *, label: str,
                   warn: Callable[[str], None] | None = None) -> tuple[list[Song], list[imuse.Timbre]]:
     """The ROL sounds that are music: ids `music["first_id"]` (default 0) to `last_id`
-    (default all), with at least `min_notes` notes and `min_seconds` of playing (game.toml
+    (default all), with at least `min_notes` notes and `min_seconds` of playing, or any length
+    when it loops and `[music] loops_any_length` is set (a loop plays until stopped) (game.toml
     [music]). Byte-identical copies are listed as the first one's `duplicates`, as for v4."""
     timbres = game_timbres(game)
     ids = {tb.key: 128 + i for i, tb in enumerate(timbres)}
@@ -437,10 +446,53 @@ def load_songs_v5(game: scumm_v5.Game, names: dict[str, str], music: dict, *, la
         song = Song(sound_id=sid, duplicates=[], name=names.get(str(sid), ""), track=track,
                     resource_room=res.room, resource_disk=1, resource_offset=res.offset, size=len(rol),
                     label=label, source=f"room {res.room} offset {res.offset} (SOUN, ROL part)", ignored=ignored)
-        if sum(e.kind == Kind.NOTE_ON for e in track.events) < min_notes or song.seconds < min_s:
+        short = song.seconds < min_s and not (track.loops and music.get("loops_any_length", False))
+        if sum(e.kind == Kind.NOTE_ON for e in track.events) < min_notes or short:
             continue
         by_hash[h] = song
-    return sorted(by_hash.values(), key=lambda s: s.sound_id), timbres
+    songs = sorted(by_hash.values(), key=lambda s: s.sound_id)
+    label_by_room(songs, game.room_names, play_rooms(game), started_in(game))
+    return songs, timbres
+
+
+def play_rooms(game: scumm_v5.Game) -> dict[int, Counter]:
+    """Sound id -> how often each room's own scripts (LSCR, ENCD, EXCD, object VERB code) start
+    it with a constant (startSound, startMusic, iMUSE start or queued start). Global scripts
+    (SCRP) are left out: they run wherever they're called from, not in the room storing them."""
+    rooms: dict[int, Counter] = defaultdict(Counter)
+    for b in scumm_v5_script.script_blocks(game):
+        if b.kind == "SCRP":
+            continue
+        for c in scumm_v5_script.sound_calls(b.code):
+            if c.is_start and isinstance(c.sound, int):
+                rooms[c.sound][b.room] += 1
+    return rooms
+
+
+def started_in(game: scumm_v5.Game) -> dict[int, set[int]]:
+    """Sound id -> every room whose LFLF holds a script that starts it with a constant (SCRP too)."""
+    rooms: dict[int, set[int]] = defaultdict(set)
+    for b in scumm_v5_script.script_blocks(game):
+        for c in scumm_v5_script.sound_calls(b.code):
+            if c.is_start and isinstance(c.sound, int):
+                rooms[c.sound].add(b.room)
+    return rooms
+
+
+def label_by_room(songs: list[Song], names: dict[int, str], local: dict[int, Counter],
+                  anywhere: dict[int, set[int]]) -> None:
+    """Give each song without a name the name of the room it plays in: the room its data is
+    stored in, unless no script stored there starts it while some room's own scripts do (MI2
+    107, stored in "le-dock", starts on entering "scabb-isl"); then the room whose own scripts
+    start it most (ties: the lowest number). Songs no script starts by number keep their
+    storage room: the ones the scripts pick at random play there (MI2 131-150, "le-dock")."""
+    for s in songs:
+        room = s.resource_room
+        if room not in anywhere.get(s.sound_id, ()) and local.get(s.sound_id):
+            room = min(local[s.sound_id].items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        name = names.get(room, "")
+        if not s.name and name and name.isascii() and name.isprintable():
+            s.room_name, s.play_room = name, room
 
 
 def timbres_toml(timbres: list[imuse.Timbre], gm: dict[str, int]) -> str:
@@ -452,6 +504,14 @@ def timbres_toml(timbres: list[imuse.Timbre], gm: dict[str, int]) -> str:
         out += ["[[timbre]]", f"program = {128 + i}", f"name = {toml_str(tb.name)}", f'key = "{tb.key}"',
                 *([f"gm_program = {gm[tb.name]}"] if tb.name in gm else []), f'data = "{tb.data.hex()}"', ""]
     return "\n".join(out)
+
+
+def rooms_toml(songs: list[Song]) -> str:
+    """The name of the room each song plays in, for titles where song_names.toml has none (build output)."""
+    out = ["# The room each unnamed song plays in (the index's RNAM), generated by",
+           "# migs.extract_music; titles use it after song_names.toml.", "", "[rooms]"]
+    out += [f"{s.sound_id} = {toml_str(s.room_name)}" for s in songs if s.room_name]
+    return "\n".join(out) + "\n"
 
 
 def _read_names(path: Path) -> dict[str, str]:
@@ -496,6 +556,11 @@ def main(argv: list[str] | None = None) -> int:
         for old in d.glob("[0-9][0-9][0-9]*.*"):   # drop stale outputs (e.g. after renames)
             old.unlink()
 
+    room_file = args.out_dir / "rooms.toml"
+    if any(s.room_name for s in songs):
+        room_file.write_text(rooms_toml(songs))
+    elif room_file.exists():
+        room_file.unlink()
     print(f"{'id':>4} {'dups':<12} {'len':>7} {'loop':<4} {'poly':>4}  file")
     timbre_file = args.out_dir / "timbres.toml"
     if timbres:

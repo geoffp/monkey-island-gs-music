@@ -3,7 +3,7 @@
 
 Two files, both XOR 0x69: the index `<name>.000` and the data `<name>.001`. Each is a run of
 blocks, `4-char tag` + `uint32 BE size` (including the 8-byte header). The index holds
-directories (`DSOU`: sounds); the data file is one `LECF` block: a `LOFF` table of room
+directories (`DSOU`: sounds) and the rooms' names (`RNAM`); the data file is one `LECF` block: a `LOFF` table of room
 offsets, then one `LFLF` per room. A sound's directory offset is relative to its room's
 `LOFF` offset. A `SOUN` block holds a `SOU ` container whose children are one per driver
 (`ROL ` MT-32, `ADL `, `SPK `, `GMD ` ...); *their* size fields exclude the 8-byte header.
@@ -61,6 +61,20 @@ def directory(index: bytes, tag: bytes) -> list[tuple[int, int]]:
     raise ValueError(f"index has no {tag.decode()} directory")
 
 
+def room_names(index: bytes) -> dict[int, str]:
+    """The index's `RNAM`: room -> its name (9 bytes XOR 0xFF, NUL-padded), as the game's
+    makers called it ("woodtick", "a3-center"). Empty when the index has none."""
+    for b in blocks(index):
+        if b.tag == b"RNAM":
+            names, p = {}, b.offset + HEADER
+            while p < b.end and index[p]:
+                raw = bytes(c ^ 0xFF for c in index[p + 1:p + 10])
+                names[index[p]] = raw.split(b"\0")[0].decode("latin-1")
+                p += 10
+            return names
+    return {}
+
+
 @dataclass
 class SoundResource:
     sound_id: int
@@ -76,6 +90,8 @@ class Game:
         self.dir = Path(directory_)
         index = xor(_file(self.dir, "000").read_bytes())
         self.sounds = directory(index, b"DSOU")
+        self.scripts = directory(index, b"DSCR") if any(b.tag == b"DSCR" for b in blocks(index)) else []
+        self.room_names = room_names(index)
         self.data = xor(_file(self.dir, "001").read_bytes())
         lecf = block_at(self.data, 0)
         if lecf.tag != b"LECF":

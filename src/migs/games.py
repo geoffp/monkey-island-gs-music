@@ -11,6 +11,7 @@ to that game's files. Paths are relative to the repository root, like the rest o
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import os
 import re
@@ -85,9 +86,17 @@ class GameInfo:
         leading zeros (Atlantis 009)."""
         return self.song_names.get(str(int(sound_id)) if str(sound_id).isdigit() else str(sound_id), "")
 
+    def room_name(self, sound_id: int | str) -> str:
+        """The name of the room a v5 song's data is stored in, as the extraction left it in
+        build/<game>/extracted/rooms.toml ("" if none: v4, a named song, a packing room)."""
+        key = str(int(sound_id)) if str(sound_id).isdigit() else str(sound_id)
+        return _rooms(self.build_dir / "extracted" / "rooms.toml").get(key, "")
+
     def song_title(self, sound_id: int | str) -> str:
-        """A song's title in its MOD (and so its .NTP) or sequence: its name, else "MI1 150"."""
-        return self.song_name(sound_id) or f"{self.label} {sound_id}"
+        """A song's title in its MOD (and so its .NTP) or sequence: its name, else "MI1 150",
+        followed by its storage room's name when it has one ("MI2 101 woodtick")."""
+        room = self.room_name(sound_id)
+        return self.song_name(sound_id) or f"{self.label} {sound_id}{' ' + room if room else ''}"[:MOD_TITLE]
 
     def md5_mismatches(self) -> list[str]:
         """Files of `md5` that are missing from `data` or differ: the config was tuned on
@@ -105,6 +114,18 @@ class GameInfo:
             if got != want:
                 bad.append(f"{name}: md5 {got}, expected {want}")
         return bad
+
+
+def _rooms(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    stat = path.stat()
+    return _rooms_cached(path, stat.st_mtime_ns, stat.st_size)
+
+
+@functools.lru_cache(maxsize=8)
+def _rooms_cached(path: Path, _mtime: int, _size: int) -> dict[str, str]:
+    return {str(k): str(v) for k, v in tomllib.loads(path.read_text()).get("rooms", {}).items()}
 
 
 def parse(game_id: str, text: str, root: Path = Path(".")) -> GameInfo:

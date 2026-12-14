@@ -22,13 +22,14 @@ ntp_variants = "inst-per-song bend-per-song"
 "monkey2.000" = "3686cf8f89e102ececf4366e1d2c8126"
 "monkey2.001" = "50993d719990d2e212c50a915f6c50da"
 
-# Which sounds are music: the ROL sounds from 100 on (below are effects: spits, burps, the
-# foghorn), with at least 40 notes and 8 s of playing (drops stingers of a few notes).
-# A decision; 97 sounds pass (2026-11-11).
+# Which sounds are music: the ROL sounds with at least 40 notes and 8 s of playing (drops
+# stingers of a few notes), or of any length if they loop (a loop plays until a script stops
+# it). A decision (2026-11-11; on 2026-12-14 the loops, and no id cut: 28 is music; the
+# effects below 100 fall to the note count). 100 sounds pass.
 [music]
-first_id = 100
 min_notes = 40
 min_seconds = 8.0
+loops_any_length = true
 
 # The MT-32 driver's start-up SysEx (ScummVM IMuseDriver_MT32::initDevice, the "old system"
 # of MI2 and Indy4, ref/scummvm/engines/scumm/imuse/drivers/midi.cpp), as Roland DT1 messages

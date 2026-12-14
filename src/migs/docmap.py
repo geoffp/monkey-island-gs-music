@@ -109,7 +109,7 @@ def variant_songs(variant_dir: Path, game: games.GameInfo, drums: set[str]) -> l
             continue
         blocks = parse_log(log.read_text(errors="replace"), mod_sample_names(mod.read_bytes()))
         if blocks:
-            out.append(song_entry(sound_id, game.song_name(sound_id), blocks, drums))
+            out.append(song_entry(sound_id, game.song_name(sound_id) or game.room_name(sound_id), blocks, drums))
     return out
 
 
@@ -144,7 +144,7 @@ def bank_songs(profile_dir: Path, game: games.GameInfo, drums: set[str]) -> list
         blocks = bank_blocks(wav.read_bytes())
         if blocks:
             sid = wav.stem[len(game.prefix):] if wav.stem.startswith(game.prefix) else wav.stem
-            out.append(song_entry(sid, game.song_name(sid) if sid.isdigit() else wav.stem, blocks, drums))
+            out.append(song_entry(sid, (game.song_name(sid) or game.room_name(sid)) if sid.isdigit() else wav.stem, blocks, drums))
     return out
 
 
