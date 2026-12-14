@@ -136,6 +136,20 @@ docsim2_vib_weight = 8.0
 sync_loops = true
 sets_take_zones = true       # a movement set that doesn't fit may take back other sounds' cheaper zones (trial
                              # zones-per-song, heard 2026-11-17: 160, 174, 178 better, 208 marginally, 151 the same)
+# Long one-shots and median velocities, as in MI1's inst-per-song since 2026-11-29; promoted here
+# 2026-12-13 from the trials shot-per-song and vel-per-song by the user's decision ("they've already
+# been accepted during the MI1 work"; docs/ninjatrackerplus.md "Long one-shots", "Sampled at the
+# median velocity"). A decaying sound whose timbre changes as it decays may be one 4-32 KB one-shot,
+# its decay in Cxx rows, priced by docsim2 against Munt; each sound is sampled (and docsim2's
+# references rendered) at its median velocity in the song.
+long_shots = true
+long_shot_max_bytes = 32768
+long_shot_min_rate = 6000    # a long one-shot may go below min_rate; lower, it is cut where its block ends
+long_shot_range_db = 50.0    # a long one-shot holds the sound until it stays this far below its loudest; it is
+                             # stored flat and its decay played by row volumes (no 8-bit floor)
+docsim2_fine_weight = 1.0    # decaying sounds: compare 0.15 s blocks through the decay (a slide the 0.6-1.5 s
+                             # segment averages away)
+median_velocity = true
 [modes.inst-shared]
 base = "shared"
 
@@ -170,28 +184,6 @@ base = "shared"
 base = "inst-per-song"
 release_slides = true
 tick_max_ms = 25.0
-
-# Trial (2026-12-11): long one-shots, as promoted into MI1's inst-per-song 2026-11-29
-# ("I think this is great. Let's promote it."; docs/ninjatrackerplus.md "Long one-shots", trial
-# shot-per-song there). A decaying sound whose timbre changes as it decays may be one 4-32 KB
-# one-shot, its decay in Cxx rows, priced by docsim2 against Munt.
-[modes.shot-per-song]
-base = "inst-per-song"
-long_shots = true
-long_shot_max_bytes = 32768
-long_shot_min_rate = 6000    # a long one-shot may go below min_rate; lower, it is cut where its block ends
-long_shot_range_db = 50.0    # a long one-shot holds the sound until it stays this far below its loudest; it is
-                             # stored flat and its decay played by row volumes (no 8-bit floor)
-docsim2_fine_weight = 1.0    # decaying sounds: compare 0.15 s blocks through the decay (a slide the 0.6-1.5 s
-                             # segment averages away)
-
-# Trial (2026-12-11): each sound sampled at its median velocity in the song, as promoted into MI1's
-# inst-per-song 2026-11-29 ("it's better! let's promote it"; docs/ninjatrackerplus.md "Sampled at the
-# median velocity", trial vel-per-song there). docsim2's references are rendered at the same velocity;
-# levels stay true (each sample's velocity gains are relative to the velocity it was rendered at).
-[modes.vel-per-song]
-base = "inst-per-song"
-median_velocity = true
 
 # Trial (2026-12-13): pitch bend. MI2's MT-32 songs bend notes (docs/imuse-format.md "Pitch bend";
 # 133's Elec Gtr 2 swoops up to 1.6 semitones); the MODs played none. A bent note plays the semitone

@@ -32,7 +32,9 @@ the instrument does.
 Songs that loop in the game loop here too, for as long as they play;
 the others play once and stop. Where the game changes a song as you
 walk around (iMUSE), these play it as it starts, before any change.
-Pitch bends are not played.
+Pitch bends are not played, except in /SONGS/BEND.PER.SONG, a
+trial: the same songs, where a bent note follows the bend in pitch
+slides, one row at a time.
 
 The file names ({first} to {last}) are the game's sound numbers.[[  {gaps}
 is a placeholder that SenseiPlay appears to need in long folders;

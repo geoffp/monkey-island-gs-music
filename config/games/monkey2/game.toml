@@ -11,12 +11,10 @@ prefix = "M2"                    # song files (M2100.mod, M2100.NTP) and disk vo
 label = "MI2"                    # titles: song "MI2 100", MIDI "MI2 sound 100", emulator configs
 # NTP variants on its disk: per-song only. A shared set (31 samples for every song) can't hold
 # the 100-odd sounds an iMUSE game plays (docs/ninjatrackerplus.md, "Songs with too many sounds").
-# shot-per-song and vel-per-song are the 2026-12-12 listening trials (MI1 promoted both; see
-# docs/ninjatrackerplus.md); slides-per-song stays off the disk while they're on it: four
-# folders don't fit in the 32 MB cap. Put it back when the trials are retired. bend-per-song
-# (2026-12-13) waits for a free folder too: `tools/ntp_bench.sh` or `ntpmod --samples
-# bend-per-song` build it.
-ntp_variants = "inst-per-song shot-per-song vel-per-song"
+# bend-per-song is the pitch-bend listening trial (2026-12-13; docs/ninjatrackerplus.md "Pitch
+# bend"). shot-per-song and vel-per-song were promoted into inst-per-song 2026-12-13. The disk holds
+# at most three variant folders under its 32 MB cap.
+ntp_variants = "inst-per-song bend-per-song"
 
 # The release this config was tuned on (ScummVM scumm-md5.h: monkey2, English, DOS).
 # `extract` warns when the data differs.
