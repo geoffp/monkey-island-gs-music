@@ -1,24 +1,51 @@
 # SCUMM MT-32 soundtracks → Apple IIGS (NinjaTrackerPlus; MIDI Synth as an experimental aside)
 # Run `just` to list recipes. `just setup` fetches everything not under source control,
 # except what you must supply yourself (see README: game data, MT-32 ROMs).
+#
+# About this file (for readers new to just):
+#   - This is a justfile: a list of recipes (named tasks) run with `just <recipe>`. It is
+#     read by the `just` command (https://just.systems), not by make or the shell.
+#   - Lines starting with `#` are comments. A comment on the line directly above a recipe
+#     becomes that recipe's description, shown by `just --list`.
+#   - `name := value` defines a variable. Use it elsewhere as `{{name}}`, which is replaced
+#     before the command runs. `name := "..."` is a string; `+` joins strings.
+#   - Recipes are written as `name params: dependencies`, with the commands indented below.
+#     Each command line runs in its own shell unless the recipe uses a `#!` shebang (below).
 
+# Windows: the shell `just` uses for recipes there (set, not a recipe or variable).
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 
 # The game to build: its settings are config/games/<game>/ (game.toml, ntp.toml, ...), its
 # output build/<game>/. Choose one with `just game=<id> <recipe>` or MIGS_GAME=<id>; exported,
 # so nested `just` runs and the Python tools (--game's default) see the same game.
+#
+# Variables used here:
+#   env("NAME", "default")  reads an environment variable, or uses the default if unset.
+#   export NAME := value    also passes the variable to every command as an environment variable.
+#   "a" / "b"               `/` joins path pieces (justfile paths are written with it).
+#   `just game=<id> <recipe>` sets the variable `game` for that run only: a command-line
+#   override of a variable defined here.
 game     := env("MIGS_GAME", "monkey")
 export MIGS_GAME := game
 gconf    := "config/games" / game
 out      := "build" / game
+# A leading `_` makes a variable or recipe private: it doesn't show in `just --list`.
+# Here `_gv` is a helper command: `shell(_gv, a, b)` runs it and uses its output. `"$1"`
+# and `"$2"` are the shell's own positional arguments (the `shell()` call passes them in);
+# the single quotes stop just from expanding them itself.
 _gv      := 'python3 -I tools/game.py "$1" "$2"'
 # Builds run at a lower CPU priority (nice 10; MIGS_NICE=0 for full speed), so audio and the
 # emulator keep up while they run. The emulator recipes stay at normal priority. `lowprio`
 # renices a bash recipe's own shell, and everything it starts inherits that. util-linux renice
 # sets an absolute value with -n, BSD/macOS adds it, so a shell already at the level or lower is left alone.
+# `+` joins strings; `"..."` is a double-quoted string, `'...'` a raw one with no escapes.
+# `{{...}}` inside a recipe (not shown here) is where these variables are substituted.
 build_nice := env("MIGS_NICE", "10")
-nice       := "nice -n " + build_nice
-lowprio    := '[ "$(ps -o ni= -p $$)" -ge ' + build_nice + ' ] || renice -n ' + build_nice + ' -p $$ >/dev/null'
+nice       := "nice -n " + build_nice    # prefix for a single command: `{{nice}} CMD`
+lowprio    := '[ "$(ps -o ni= -p $$)" -ge ' + build_nice + ' ] || renice -n ' + build_nice + ' -p $$ >/dev/null'   # a shell command, pasted in with `{{lowprio}}` as a line in a bash recipe
+# `shell(...)` runs a command at parse time and stores its output as the variable's value.
+# Here it asks tools/game.py for the game's settings (from config/games/<game>/game.toml).
+# `_gvd` is `_gv` with a third argument.
 _gvd     := 'python3 -I tools/game.py "$1" "$2" "$3"'   # with a default
 data     := "original files" / shell(_gv, game, "data")      # the game's files (read only)
 prefix   := shell(_gv, game, "prefix")   # song files MI150.mod, disk volumes MI.NTP
@@ -28,15 +55,20 @@ vendor   := "vendor"
 # Platform: os() linux or macos, arch() x86_64 or aarch64. The prebuilt tools: GSSquared for
 # Linux x86_64 (AppImage) and macOS (universal app); CiderPress II for Linux x86_64 and macOS
 # (x86_64 only: Rosetta 2 on Apple silicon); gs2-mcp for Linux and macOS.
+# `os()` and `arch()` are built-in functions: the operating system and CPU, e.g. "linux", "x86_64".
 platform := os() + "-" + arch()
+# `if COND { A } else { B }` is a conditional expression: it picks a value, it doesn't run commands.
 gs2_fetched := if os() == "macos" { vendor / "gssquared/GSSquared.app/Contents/MacOS/GSSquared" } else { vendor / "gssquared/GSSquared-x86_64.AppImage" }
 # MIGS_GS2: another GSSquared binary for every emulator recipe and tool (e.g. a build of upstream's
-# main), in place of the pinned release that fetch-gssquared downloads. Temporary use: since
-# 2026-12-02, upstream's main for its stereo-hold fix (PR #257), until a release has it.
+# main), in place of the pinned release that fetch-gssquared downloads. Normally unset.
 gs2      := env("MIGS_GS2", gs2_fetched)
+# `=~ '<regex>'` tests a string against a regular expression. `justfile_directory()` is the folder
+# holding this justfile, so the path works whatever folder `just` is run from.
 gs2_abs  := if gs2 =~ '^/' { gs2 } else { justfile_directory() / gs2 }
 cp2      := vendor / "cp2/cp2"
-# SenseiPlay's files, taken from its archive (needs $cp2 and $st in the recipe) and added to a disk image
+# SenseiPlay's files, taken from its archive (needs $cp2 and $st in the recipe) and added to a disk image.
+# `$cp2` and `$st` are ordinary shell variables, set inside the recipe that uses this text, not
+# just variables: the text is pasted into the recipe's commands.
 sensei_files   := "PRODOS sensei.system ntpplayer dgr.radio.dgr"
 sensei_extract := '"$cp2" extract --preserve=naps --overwrite --exdir="$st" "' + vendor + '/ntp/senseiplay800.2mg" ' + sensei_files + ' >/dev/null'
 sensei_globs   := "PRODOS* sensei.system* ntpplayer* dgr.radio.dgr*"
@@ -47,15 +79,17 @@ smf2wav  := vendor / "munt/bin/mt32emu-smf2wav"
 merlin32 := vendor / "bin/merlin32"
 sf2      := vendor / "soundfonts/GeneralUser-GS.sf2"
 
-# Pinned versions / checksums (sha256)
+# Pinned versions / checksums (sha256). Each `*_ver` is the release tag, `*_sha` the file's sha256
+# hash that `fresh get` checks after downloading; the `if ... else if` chains pick the right file
+# for the platform (`""` means there is no build for it).
 mcp_ver       := "v0.1.5"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
 mcp_asset     := if platform == "linux-x86_64" { "linux-amd64" } else if platform == "linux-aarch64" { "linux-arm64" } else if platform == "macos-x86_64" { "darwin-amd64" } else if platform == "macos-aarch64" { "darwin-arm64" } else { "" }
 mcp_sha       := if mcp_asset == "linux-amd64" { "816f70a62e48896b93dcc69074cb061c4bb2f1ad01d1e244996517e98f33911b" } else if mcp_asset == "linux-arm64" { "3c9602d5ada0a228b02b2b83d0b7029400a42595a1a25372c97c75759d5f4639" } else if mcp_asset == "darwin-amd64" { "9725e57ff473c3590e14778cbbd629051dda66202b5b246da748fd7ce7e2cae3" } else { "a704a5047190016dc7bd84b09849a27e58f83656e9a5896ea2a0e37b83fa64f4" }
-gs2_ver       := "v1.1.0"   # jawaidbazyar2/gssquared
-gs2_sha       := "edb44f9a7e8b8fb7f83cf3ab1cf04ba5a6eb70988fd1a56ee20b9e648299ca1f"   # AppImage
-gs2_appimage  := "gssquared-1.1.2072-Linux.AppImage"
-gs2_dmg       := "gssquared-1.1.2072-Darwin.dmg"
-gs2_dmg_sha   := "ca9dcdee451ad2c6fdcef2dcd7643e4194e9c370b864c40919f3a2295d87f52f"
+gs2_ver       := "v1.2.0"   # jawaidbazyar2/gssquared
+gs2_sha       := "bb7f6c039d897f331375129c4facba17712c6df764643c90619f7f4fddf8b695"   # AppImage
+gs2_appimage  := "gssquared-1.2.2194-Linux.AppImage"
+gs2_dmg       := "gssquared-1.2.2194-Darwin.dmg"
+gs2_dmg_sha   := "e7ae593c1ffecec8737966b7cee424f36768d28ecacd481fc72daf002112d502"
 cp2_ver       := "1.2.0"    # fadden/CiderPress2 (no published checksums: pinned here)
 cp2_sha       := if cp2_zip == "linux-x64_sc" { "8c8748a0b484b4a778354146ffe4b6b44527f066b440a2e7bccebf4050948981" } else { "a1b9d98adb7ca020d103a271eea67025e2eb03f7aa132907d5b8d4471ddc93c6" }
 munt_tag      := "munt_2_8_3"
@@ -77,8 +111,10 @@ ntpdemo_sha   := "350843388bde213b10101212fcd6e3f5affa3b4f25b74ea970b0b6ab85d14d
 # longer loops) and inst-shared (shared: one set for every song, like the MIDI Synth bank), plus
 # any trial variants.
 ntp_modes     := shell(_gvd, game, "ntp_variants", "inst-per-song inst-shared")   # game.toml; default: migs.games.NTP_VARIANTS
-# The helpers below expand to `f() {...}; f`: use them as whole commands (a line, or inside
-# if/then), never after `||` or `&&`, which would skip only the definition.
+# The helpers below are long shell snippets kept in variables. Each expands to a shell function
+# definition followed by a call, `f() {...}; f`. A recipe pastes one in with `{{name}} ARGS`
+# (e.g. `{{ntp_folders}} "$st/songs"`). Use it as a whole command (a line, or inside if/then),
+# never after `||` or `&&`, which would skip only the definition.
 # Copy build/<game>/ntp/<mode>/*.ntp (typed $D5/$0008) into <dir>/<MODE>/, one folder per variant.
 # ProDOS names allow no "-" (and 15 characters): inst-per-song -> INST.PER.SONG.
 ntp_folders   := 'ntpf() { local m d f; for m in ' + ntp_modes + '; do d="$1/$(echo $m | tr a-z- A-Z.)"; for f in ' + out + '/ntp/$m/*.ntp; do [ -f "$f" ] || continue; mkdir -p "$d"; cp "$f" "$d/$(basename "$f" .ntp | tr a-z A-Z).NTP#d50008"; done; done; }; ntpf'
@@ -89,6 +125,9 @@ ntp_folders   := 'ntpf() { local m d f; for m in ' + ntp_modes + '; do d="$1/$(e
 # header): entries 13, 26, 39, ... of a folder. A placeholder text file fills those slots.
 # `cp2 add` sorts the files of one call, so each run between placeholders is its own call.
 p8_tree       := 'p8t() { local cp2=$1 img=$2 d f k g fs; for d in $(find "$3" -type d | sort); do "$cp2" mkdir "$img" "$d" >/dev/null; done; for d in $(find "$3" -type d | sort); do k=$(find "$d" -mindepth 1 -maxdepth 1 -type d | wc -l); fs=(); for f in $(find "$d" -maxdepth 1 -type f | sort); do if [ $k -ge 12 ] && [ $(( (k - 12) % 13 )) -eq 0 ]; then g="$d/GAP.$((k + 1))#040000"; echo "Placeholder: SenseiPlay v2.0 skips the first entry of each later directory block." > "$g"; [ ${#fs[@]} -eq 0 ] || "$cp2" add "$img" "${fs[@]}" >/dev/null; "$cp2" add "$img" "$g" >/dev/null; fs=(); k=$((k + 1)); fi; fs+=("$f"); k=$((k + 1)); done; [ ${#fs[@]} -eq 0 ] || "$cp2" add "$img" "${fs[@]}" >/dev/null; done; }; p8t'
+# The inputs list is read by `fresh run` (tools/fresh.py): plain words are files or folders whose
+# contents are hashed; `py:FILE` hashes a Python module and the migs modules it imports; `opt:` marks a
+# file that may be absent; `text:` hashes a literal string (a setting that should force a rebuild).
 # What an NTP build reads (`ntpmod` adds the variant name): ntpmod and the migs modules it
 # imports, the game's settings it reads (game.toml: names, MT-32 set-up; ntp.toml; mt32sounds.toml), the MT-32 MIDI
 # and its custom timbres (timbres.toml, v5 games),
@@ -113,7 +152,9 @@ sensei_sha    := "0965c0f8d45314910f8d20f06ef395006415314fbc2cabedf4d0a221d184c0
 s6_url        := "https://www.apple.asimov.net/images/gs/os/gsos/Apple_IIGS_System_6.0.4/PO%20Disk%20Images"
 s6            := vendor / "system6"
 s6_files      := "System.Disk:496f8d80d524ded42398e7b24f62694a1562d4bbe5d933eacbf391f3a26b599a SystemTools1:25c1f33fea4e6bb983a1d2a2b3234dbb7c14913e2f922a2587d28c7ff42c9944 SystemTools3:b41cc66963f8490f61854c85c4ba14c4b31b63b96a5f2ef666a19c4ecff48859 synthLAB:ddebd51f90a709a109c8d310159a112726bb6626504c1f5e78b59499e64d7087"
-# Freshness checks (tools/fresh.py; its docstring has the details):
+# Freshness checks (tools/fresh.py; its docstring has the details). `just` has no notion of
+# "already done", so a recipe that must not repeat itself calls this helper as a dependency
+# or a command. `{{fresh}} get ...` below means: run `python3 tools/fresh.py get ...`.
 #   fresh get URL FILE SHA256                    download a pinned file unless it's already there
 #   fresh run STAMP [--out PATH]... INPUT... -- CMD   run CMD unless its inputs are unchanged
 fresh         := "python3 tools/fresh.py"
@@ -122,13 +163,33 @@ gh            := "https://github.com"
 # or changes. Add one with: curl "https://archive.org/wayback/available?url=URL"
 wb            := "https://web.archive.org/web"
 
+# Recipe conventions used below (read this before the recipes):
+#   - `name param defaults:` the recipe's parameters. `name=value` is optional with a default;
+#     `*args` takes any number. Run as `just name value` or `just name param=value`.
+#   - `name: dep1 dep2` runs those recipes first. `(name args)` inside the dependency list
+#     passes arguments, e.g. `emu: fetch-gssquared (_boot ...)`.
+#   - `[attribute]` on the line above a recipe changes how it behaves, e.g. `[no-exit-message]`
+#     hides the error text `just` prints when the recipe fails.
+#   - `_name` is private: a helper that other recipes use but that `just --list` hides.
+#   - A command line starting with `@` isn't echoed to the terminal before it runs.
+#   - Two kinds of body: plain (each line is a command, run by `just` in its own shell) and
+#     `#!/usr/bin/env bash` (the whole body is one bash script, so `set -euo pipefail`, shell
+#     variables and loops work across lines). Shell `$var` and `$(...)` are passed through
+#     unchanged; only `{{...}}` is `just`'s own substitution.
+#   - Lines with `{{name}}` are filled in from variables before running, so `{{out}}` is the
+#     build folder, `{{prefix}}` the game's file prefix, `{{nice}}` the low-priority prefix.
+#
 # List recipes
 default:
     @just --list
 
+# (`setup: a b c` means: run `doctor`, then `submodules`, ... in that order, then this recipe.
+#  It has no body of its own.)
 # Fetch and build everything not under source control
 setup: doctor submodules sync fetch stock-banks
 
+# (The body is bash, from the `#!` line: `if`, `case`, `[ ... ]` and `$(...)` are bash syntax.
+#  `{{x}}` inside it is `just`'s substitution, done before bash sees the text.)
 # Check host tools (installed via your package manager)
 doctor:
     #!/usr/bin/env bash
@@ -176,10 +237,13 @@ fetch-gssquared:
       linux-x86_64)
         {{fresh}} get $rel/{{gs2_appimage}} "{{gs2_fetched}}" {{gs2_sha}}; chmod 755 "{{gs2_fetched}}";;
       macos-*)
-        [ -x "{{gs2_fetched}}" ] && exit 0
-        d="{{vendor}}/gssquared"; {{fresh}} get $rel/{{gs2_dmg}} "$d/{{gs2_dmg}}" {{gs2_dmg_sha}}
+        d="{{vendor}}/gssquared"
+        # .version: which release the app came from, so a new pin replaces an old app
+        [ -x "{{gs2_fetched}}" ] && [ "$(cat "$d/.version" 2>/dev/null)" = "{{gs2_ver}}" ] && exit 0
+        {{fresh}} get $rel/{{gs2_dmg}} "$d/{{gs2_dmg}}" {{gs2_dmg_sha}}
         m=$(mktemp -d); hdiutil attach -quiet -nobrowse -readonly -mountpoint "$m" "$d/{{gs2_dmg}}"
-        rm -rf "$d/GSSquared.app"; cp -R "$m/GSSquared.app" "$d/"; hdiutil detach -quiet "$m"; rm "$d/{{gs2_dmg}}";;
+        rm -rf "$d/GSSquared.app"; cp -R "$m/GSSquared.app" "$d/"; hdiutil detach -quiet "$m"; rm "$d/{{gs2_dmg}}"
+        echo "{{gs2_ver}}" > "$d/.version";;
       *) echo "GSSquared: no build for {{platform}} (the emulator recipes won't run; everything else does)";;
     esac
 
@@ -191,6 +255,8 @@ fetch-mcp:
     {{fresh}} get {{gh}}/jawaidbazyar2/gssquared-mcp/releases/download/{{mcp_ver}}/gs2-mcp-{{mcp_asset}}-{{mcp_ver}} "{{vendor}}/bin/gs2-mcp" {{mcp_sha}}
     chmod 755 "{{vendor}}/bin/gs2-mcp"
 
+# (`[no-exit-message]` is an attribute: it stops `just` printing its own error when the command
+#  exits non-zero. `@` on the command hides the echo, so only the program's output reaches stdout.)
 # Run gs2-mcp over stdio (.mcp.json launches this, so it needs no absolute paths).
 # No dependencies: stdout is the MCP channel and must carry nothing else.
 [no-exit-message]
@@ -307,15 +373,22 @@ _config cfg name disk speed:
     uv run gs2-config {{cfg}} --name "{{name}}" --speed {{speed}} \
       --card 7=bazfast3 --disk 7:1={{disk}} --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
 
+# (`_boot cfg name disk speed: (_config ...)` runs `_config` with these arguments first, then this
+#  body. Arguments in `(...)` can be expressions, joined with `+`, like `out+"/disks/..."` below.)
 # ... and boot it (normal priority, like every emulator recipe)
 _boot cfg name disk speed: (_config cfg name disk speed)
     @[ -x "{{gs2}}" ] || { echo "no GSSquared for {{platform}}"; exit 1; }
     "{{gs2}}" "$PWD/{{cfg}}"
 
+# (`speed=emu_speed` is a parameter with a default; `just emu 2.8mhz` overrides it. Inside the
+#  recipe it's written `{{speed}}`.)
 # From the NTP disk (`just disk`) on a BazFast card, in GSSquared:
 # Boot the IIgs straight into SenseiPlay with our NinjaTrackerPlus songs
 emu speed=emu_speed: fetch-gssquared disk (_boot out+"/disks/"+lowercase(prefix)+"-ntp.gs2" label+" NinjaTrackerPlus (SenseiPlay)" prefix+".NTP.PO" speed)
 
+# (`testdisk songs modes=ntp_modes: extract fetch-ntp ...`: `songs` is required, `modes` defaults
+#  to the variable ntp_modes. `extract fetch-ntp ...` are dependencies, run first. In the body,
+#  `{{songs}}` and `{{modes}}` are replaced by the values, so `for m in {{modes}}` becomes a bash loop.)
 # Builds from the current code into build/<game>/test/<variant>/ and build/<game>/disks/<prefix>.TEST.PO.
 # The MODs are the full build's (ntpmod --only reads every song); no README, archives, previews
 # or freshness stamps. Boot it with `just emu-test`.
@@ -401,6 +474,9 @@ emu-test speed=emu_speed: fetch-gssquared _need-testdisk (_boot out+"/disks/"+lo
 _need-testdisk:
     @[ -f "{{out}}/disks/{{prefix}}.TEST.PO" ] || { echo "no test disk: just testdisk \"<song ids>\""; exit 1; }
 
+# (Shell idioms in the body: `$(...)` runs a command and substitutes its output; `for x in ...`
+#  loops over the words; `IFS=: read -r a b c <<< "$x"` splits "a:b:c" into three variables;
+#  `${opts//,/ }` replaces every comma with a space.)
 # Per-song MIDI Synth banks and sequences for each `per_song` profile in the game's midisynth.toml
 # (src/migs/msbank.py) -> build/<game>/seq/<profile>/
 msbanks: extract fetch-munt
@@ -428,6 +504,8 @@ _build-msplay:
     rm -f "$d"/*.s
     echo "$d/MSPLAY: $(wc -c < "$d/MSPLAY" | tr -d ' ') bytes"
 
+# (In the bodies below, `x() { ...; }` and `typed() { ...; }` are bash functions, local to the
+#  recipe, that name a repeated step; `cp2` is CiderPress II's path, and `"$cp2"` is quoted for spaces.)
 # The MIDI Synth disk: the least of System 6.0.4 that runs MIDI Synth, booting straight into
 # MSPLAY (*:System:Start), with a folder per export profile (sequences, banks, waves) and the
 # player's index (src/migs/msdisk.py). build/<game>/disks/<prefix>.MS.PO; `just emu-ms` boots it.
