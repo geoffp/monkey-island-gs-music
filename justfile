@@ -257,8 +257,9 @@ fetch-mcp:
 
 # (`[no-exit-message]` is an attribute: it stops `just` printing its own error when the command
 #  exits non-zero. `@` on the command hides the echo, so only the program's output reaches stdout.)
-# Run gs2-mcp over stdio (.mcp.json launches this, so it needs no absolute paths).
-# No dependencies: stdout is the MCP channel and must carry nothing else.
+# .mcp.json launches this, so it needs no absolute paths. No dependencies: stdout is the MCP
+# channel and must carry nothing else.
+# Run gs2-mcp over stdio (.mcp.json starts it)
 [no-exit-message]
 mcp:
     @GS2_BIN="{{gs2_abs}}" exec "{{justfile_directory()}}/{{vendor}}/bin/gs2-mcp"
@@ -296,8 +297,9 @@ _build-munt:
     cmake --build "$d/build" -j {{num_cpus()}}   # a bare -j is GNU make only
     cmake --install "$d/build"
 
-# Merlin32 (Brutal Deluxe): 65816 cross-assembler that writes OMF S16 files, for the MIDI Synth
-# player. Built from its source with cc on every platform (again when merlin32_ver changes).
+# Brutal Deluxe's assembler writes OMF S16 files, for the MIDI Synth player. Built from its
+# source with cc on every platform (again when merlin32_ver changes).
+# Merlin32 (65816 cross-assembler), built from source
 fetch-merlin32:
     @{{fresh}} run "{{vendor}}/merlin32/.inputs" --out "{{merlin32}}" "text:{{merlin32_ver}} {{merlin32_sha}}" -- just _build-merlin32
 
@@ -419,11 +421,12 @@ testdisk songs modes=ntp_modes: extract fetch-ntp fetch-munt fetch-cp2
     rm -rf "$st"
     echo "test disk: {{out}}/disks/{{prefix}}.TEST.PO (just emu-test)"
 
-# DOC volume sweep (docs/es5503.md): a test song that steps a tone through every NTP volume, with a
+# docs/es5503.md: a test song that steps a tone through every NTP volume, with a
 # pilot tone as reference, on a SenseiPlay disk build/docsweep/DOCSWEEP.PO. Play it on a IIgs, record
 # the line out, then: uv run doc-sweep-analyse REC.wav build/docsweep/DOCSWEEP.json --csv curve.csv
 # A recording kept for the build goes in measurements/docsweep/ (see its README), with the step list.
 # Not game-specific: no game data goes into it.
+# DOC volume sweep disk, to measure a real IIgs (build/docsweep/DOCSWEEP.PO)
 docsweep: fetch-ntp fetch-cp2
     #!/usr/bin/env bash
     set -euo pipefail
@@ -444,10 +447,10 @@ docsweep: fetch-ntp fetch-cp2
     rm -rf "$st"
     echo "sweep disk: $d/DOCSWEEP.PO (just emu-docsweep)"
 
-# The real DOC's volume curve from the recording in measurements/docsweep/: rewrites
-# config/doc-volume.toml (the NTP option doc_volume = "measured" reads it), plus the measurements
+# Rewrites config/doc-volume.toml (the NTP option doc_volume = "measured" reads it), plus the measurements
 # (build/docsweep/curve.csv) and a shareable HTML report (build/docsweep/doc-volume-curve.html).
 # Run it by hand after a new measurement; the build doesn't.
+# Rewrite config/doc-volume.toml (the real DOC's volume curve) from the recording in measurements/docsweep/
 doc-curve:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -460,11 +463,11 @@ doc-curve:
 # Boot the DOC volume sweep disk in GSSquared
 emu-docsweep speed=emu_speed: fetch-gssquared docsweep (_boot "build/docsweep/docsweep.gs2" "DOC volume sweep (SenseiPlay)" "DOCSWEEP.PO" speed)
 
-# Record each song of the NTP disk as SenseiPlay plays it in GSSquared: one MP4 a song (picture +
-# GSSquared's own sound), headless, nothing on screen or speakers (Linux + Wayland: cage,
+# One MP4 a song (picture + GSSquared's own sound), headless, nothing on screen or speakers (Linux + Wayland: cage,
 # wf-recorder, ffmpeg; src/migs/emurecord.py) -> build/<game>/capture/<variant>/. Songs: numbers,
 # default all. e.g. `just emu-record "150 154"`, `just emu-record "" inst-shared`. The recording
 # runs at normal priority (the emulator must keep real time); the encodes after it at nice 10.
+# Record songs as SenseiPlay plays them in GSSquared, one MP4 each (build/<game>/capture/<variant>/)
 emu-record songs="" variant="inst-per-song" speed=emu_speed: fetch-gssquared fetch-mcp disk
     uv run emu-record --game {{game}} --variant {{variant}} --speed {{speed}} --gs2 "{{gs2}}" {{songs}}
 
@@ -477,8 +480,8 @@ _need-testdisk:
 # (Shell idioms in the body: `$(...)` runs a command and substitutes its output; `for x in ...`
 #  loops over the words; `IFS=: read -r a b c <<< "$x"` splits "a:b:c" into three variables;
 #  `${opts//,/ }` replaces every comma with a space.)
-# Per-song MIDI Synth banks and sequences for each `per_song` profile in the game's midisynth.toml
-# (src/migs/msbank.py) -> build/<game>/seq/<profile>/
+# For each `per_song` profile in the game's midisynth.toml (src/migs/msbank.py).
+# Per-song MIDI Synth banks and sequences -> build/<game>/seq/<profile>/
 msbanks: extract fetch-munt
     #!/usr/bin/env bash
     set -euo pipefail
@@ -506,9 +509,10 @@ _build-msplay:
 
 # (In the bodies below, `x() { ...; }` and `typed() { ...; }` are bash functions, local to the
 #  recipe, that name a repeated step; `cp2` is CiderPress II's path, and `"$cp2"` is quoted for spaces.)
-# The MIDI Synth disk: the least of System 6.0.4 that runs MIDI Synth, booting straight into
+# The least of System 6.0.4 that runs MIDI Synth, booting straight into
 # MSPLAY (*:System:Start), with a folder per export profile (sequences, banks, waves) and the
-# player's index (src/migs/msdisk.py). build/<game>/disks/<prefix>.MS.PO; `just emu-ms` boots it.
+# player's index (src/migs/msdisk.py). `just emu-ms` boots it.
+# Build the MIDI Synth disk (MSPLAY), build/<game>/disks/<prefix>.MS.PO
 msdisk: fetch-system6 fetch-cp2 msplay seq msbanks
     #!/usr/bin/env bash
     set -euo pipefail
@@ -544,8 +548,9 @@ _ms-system stage:
     x "$st" "{{s6}}/synthLAB.po" System/Tools/Tool035
     cp build/msplay/MSPLAY "$st/System/Start#b30000"
 
-# Volume experiment (src/migs/midisynth_voltest.py): a MIDI Synth disk that plays VOLTEST.SEQ,
-# then GSSquared plays it and the DOC volume register is read per step
+# src/migs/midisynth_voltest.py: a MIDI Synth disk that plays VOLTEST.SEQ,
+# then GSSquared plays it and the DOC volume register is read per step.
+# MIDI Synth volume experiment, on the emulated DOC
 midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
     #!/usr/bin/env bash
     set -euo pipefail
@@ -561,8 +566,9 @@ midisynth-voltest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
       --card 7=bazfast3 --disk 7:1={{prefix}}.MSVOL.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     uv run midisynth-voltest run --config {{out}}/disks/{{lowercase(prefix)}}-msvol.gs2 --log {{out}}/seq/voltest/doc.jsonl
 
-# OscConfig experiment (src/migs/midisynth_osctest.py): when MIDI Synth runs a generator's two
-# oscillators for each wavelist OscConfig, sampled on the emulated DOC
+# src/migs/midisynth_osctest.py: when MIDI Synth runs a generator's two
+# oscillators for each wavelist OscConfig.
+# MIDI Synth OscConfig experiment, on the emulated DOC
 midisynth-osctest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
     #!/usr/bin/env bash
     set -euo pipefail
@@ -578,8 +584,9 @@ midisynth-osctest: fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
       --card 7=bazfast3 --disk 7:1={{prefix}}.MSOSC.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     uv run midisynth-osctest run --config {{out}}/disks/{{lowercase(prefix)}}-msosc.gs2 --log {{out}}/seq/osctest/doc.jsonl
 
-# Key experiment (src/migs/midisynth_keytest.py): keys below 36, TopKeys and low bass notes
-# played from a song's bank (default MI160 of pairs), sampled on the emulated DOC
+# src/migs/midisynth_keytest.py: keys below 36, TopKeys and low bass notes
+# played from a song's bank.
+# MIDI Synth key experiment (low keys, key ranges), on the emulated DOC
 midisynth-keytest profile="hybrid-real" song="160": fetch-system6 fetch-cp2 fetch-gssquared fetch-mcp msplay
     #!/usr/bin/env bash
     set -euo pipefail
@@ -595,10 +602,11 @@ midisynth-keytest profile="hybrid-real" song="160": fetch-system6 fetch-cp2 fetc
       --card 7=bazfast3 --disk 7:1={{prefix}}.MSKEY.PO --startup-slot 7 --your-card 6 --your-card 7 --seed {{seed_bram}}
     uv run midisynth-keytest --game {{game}} run --profile {{profile}} --song {{song}} --config {{out}}/disks/{{lowercase(prefix)}}-mskey.gs2
 
-# Steal check (src/migs/midisynth_stealcheck.py): play songs of per-song MIDI Synth profiles
+# src/migs/midisynth_stealcheck.py: play songs of per-song MIDI Synth profiles
 # (built by `just msbanks`) in GSSquared, sample the DOC, and report MIDI Synth's voice steals
 # and release tails (sound ids: just midisynth-stealcheck "160 162" "pairs song")
 # (the disk is built at low priority, the emulator runs at normal priority, as every emu recipe)
+# Play songs in GSSquared and report MIDI Synth's voice steals (after `just msbanks`)
 midisynth-stealcheck songs profiles="hybrid-real": fetch-gssquared fetch-mcp (_mssteal-disk songs profiles)
     uv run midisynth-stealcheck --game {{game}} run --config {{out}}/disks/{{lowercase(prefix)}}-mssteal.gs2 --songs {{songs}} --profiles {{profiles}}
 
@@ -730,9 +738,9 @@ stock-banks: fetch-cp2 fetch-system6
     for f in "$d.tmp"/Seq.and.Instr/*; do cp "$f" "$d/$(basename "$f" | tr a-z A-Z)"; done
     rm -rf "$d.tmp"; ls "$d"
 
-# Convert the GM MIDI files to MIDI Synth sequences, per export profile (build/<game>/seq/<profile>/MInnn.SEQ)
 # Only the songs' own sequences are replaced: seq/stock/ also holds the drum auditions
 # (AUDITnn.SEQ, `midisynth-drum-audition`) and seq/shared-bank/ the bank.
+# Convert the MIDI files to MIDI Synth sequences, per export profile (build/<game>/seq/<profile>/)
 seq: stock-banks mt32bank
     rm -f {{out}}/seq/stock/{{prefix}}[0-9]*.SEQ && {{nice}} uv run mid2seq --game {{game}} {{out}}/extracted/midi/gm/*.mid -p stock -o {{out}}/seq/stock -b "{{vendor}}/synthlab"
     rm -f {{out}}/seq/shared-bank/{{prefix}}[0-9]*.SEQ && {{nice}} uv run mid2seq --game {{game}} {{out}}/extracted/midi/mt32/*.mid -p shared-bank -o {{out}}/seq/shared-bank -b {{out}}/seq/shared-bank
@@ -747,8 +755,9 @@ midisynth-voices: seq
     @echo "== stock"; uv run midisynth-voices {{out}}/seq/stock/{{prefix}}*.SEQ -b "{{vendor}}/synthlab"
     @echo "== shared-bank";  uv run midisynth-voices {{out}}/seq/shared-bank/{{prefix}}*.SEQ -b {{out}}/seq/shared-bank
 
-# MT-32 MIDI -> ProTracker MODs within NinjaTrackerPlus limits (build/<game>/ntp/<mode>/MInnn.mod), for
-# each sample-set mode (default both), plus libopenmpt previews in .../ntp/<mode>/wav/. Config: the game's ntp.toml
+# One folder per variant (default all of the game's), with previews in wav/ (as the DOC plays them) and
+# wav-desktop/ (libopenmpt, if ffmpeg has it). Config: the game's ntp.toml.
+# MT-32 MIDI -> ProTracker MODs within NinjaTrackerPlus limits, plus previews (build/<game>/ntp/<variant>/)
 ntpmod modes=ntp_modes: extract fetch-ntp fetch-munt
     #!/usr/bin/env bash
     set -euo pipefail
@@ -796,14 +805,16 @@ ntpmod-force modes=ntp_modes:
     for m in {{modes}}; do rm -f "{{out}}/ntp/$m/.inputs"; done
     just ntpmod "{{modes}}"
 
-# Loop lab (research, not part of the build): attack detection + loop-construction candidates
-# measured on the MT-32 sample set -> build/<game>/looplab/ (report.md, wav/, plots/). docs/sample-construction.md
+# Attack detection + loop-construction candidates measured on the MT-32 sample set: report.md, wav/,
+# plots/. Not part of the build. docs/sample-construction.md
+# Loop lab (research): compare attack and loop construction -> build/<game>/looplab/
 looplab mode="shared": fetch-ntp fetch-munt
     {{nice}} uv run --group lab looplab --game {{game}} {{out}}/extracted/midi/mt32/*.mid --samples "{{mode}}"
 
-# MOD -> .NTP with Ninjaforce's converter (needs php-cli). Streaming forbidden: everything in DOC RAM.
+# Needs php-cli. Streaming forbidden: everything in DOC RAM.
 # Also maps each variant's DOC RAM, song by song: build/<game>/ntp/<variant>/docram.html (src/migs/docmap.py).
 # Converts only MODs newer than their .ntp (ntpmod rewrites a mode's folder when it rebuilds it).
+# MOD -> .NTP with Ninjaforce's converter, plus each variant's DOC RAM map (docram.html)
 ntp modes=ntp_modes: (ntpmod modes)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -880,9 +891,10 @@ synthlab-disk: fetch-system6 seq midisynth-drum-audition midisynth-tunetest
     "$cp2" catalog "$img" | grep -E '^Disk|blocks free'
     "$cp2" list "$img" | grep -c . | sed 's/^/files: /'
 
-# Check that the fetched tools run on this machine, without the game data: CiderPress II makes
+# Without the game data: CiderPress II makes
 # a ProDOS image and lists a file on it, Munt's smf2wav starts, GSSquared and gs2-mcp are
 # there where they have a build. (`just test` covers PHP and the NTP converter.)
+# Check that the fetched tools run on this machine
 smoke: fetch-cp2 fetch-munt fetch-merlin32 fetch-gssquared fetch-mcp
     #!/usr/bin/env bash
     set -euo pipefail
