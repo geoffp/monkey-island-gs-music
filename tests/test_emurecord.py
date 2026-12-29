@@ -34,3 +34,13 @@ def test_a_large_file_size_beside_the_highlighted_name_doesnt_hide_it():
     screen = bytearray(row("MI160.NTP", inverse=True))
     screen[56:63] = bytes(ord(c) | 0x80 for c in "142,990")
     assert emurecord.highlighted(bytes(screen).hex()) == "MI160.NTP"
+
+
+def test_the_crop_leaves_out_rows_the_border_doesnt_fill():
+    import numpy as np
+    a = np.full((720, 1280, 3), 16, np.uint8)
+    a[26:682, 167:1114] = (34, 34, 255)
+    a[679:682, 1054:1114] = 16              # GSSquared's last rows stop short
+    a[26:682, 166] = (30, 30, 120)          # a blended edge
+    a[300:400, 300:900] = 255               # text
+    assert emurecord.border_box(a) == (946, 652, 167, 26)

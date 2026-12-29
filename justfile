@@ -467,7 +467,7 @@ emu-docsweep speed=emu_speed: fetch-gssquared docsweep (_boot "build/docsweep/do
 # wf-recorder, ffmpeg; src/migs/emurecord.py) -> build/<game>/capture/<variant>/. Songs: numbers,
 # default all. e.g. `just emu-record "150 154"`, `just emu-record "" inst-shared`. The recording
 # runs at normal priority (the emulator must keep real time); the encodes after it at nice 10.
-# Record songs as SenseiPlay plays them in GSSquared, one MP4 each (build/<game>/capture/<variant>/)
+# Record songs as SenseiPlay plays them in GSSquared, one lossless .mkv each (build/<game>/capture/<variant>/)
 emu-record songs="" variant="inst-per-song" speed=emu_speed: fetch-gssquared fetch-mcp disk
     uv run emu-record --game {{game}} --variant {{variant}} --speed {{speed}} --gs2 "{{gs2}}" {{songs}}
 

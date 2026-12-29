@@ -217,7 +217,7 @@ Run `just` to list every recipe. A recipe builds whatever it depends on first an
 |---|---|
 | `just emu [speed]` | Build the NTP disk and boot it into SenseiPlay in GSSquared. |
 | `just emu-test [speed]` | Boot the disk `just testdisk` made. |
-| `just emu-record [songs] [variant] [speed]` | Record songs as SenseiPlay plays them, one MP4 each, in `build/<game>/capture/<variant>/`. Runs headless. Default: every song of `inst-per-song`. |
+| `just emu-record [songs] [variant] [speed]` | Record songs as SenseiPlay plays them, one lossless `.mkv` each, in `build/<game>/capture/<variant>/`. Runs headless. Default: every song of `inst-per-song`. |
 | `just docscope [seconds]` | Boot the NTP disk and log the DOC's oscillators to `disks/docscope.jsonl` while you play something (default 240 s). |
 
 ### Research and measurement

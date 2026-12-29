@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Record each NinjaTrackerPlus song as SenseiPlay plays it in GSSquared: video and sound, one
-MP4 a song, headless (Linux, Wayland; docs/ninjatrackerplus.md "Recording the songs").
+lossless file a song, headless (Linux, Wayland; docs/ninjatrackerplus.md "Recording the songs").
 
 The emulator runs in `cage`, a kiosk compositor, on wlroots' headless backend, so nothing shows on
 the desktop, and `wf-recorder` records cage's output. The sound is GSSquared's own: SDL's disk audio
@@ -14,7 +14,12 @@ A song that plays once stops by itself (F00); a looping one is stopped with Esc 
 on one moment, SenseiPlay leaving its file list for the song: in the sound, the file's size when
 the screen is seen to change (polled; the driver writes 23 ms blocks); in the video, the frame where
 the picture changes. ffmpeg then trims each song, crops the picture to the IIgs display (no window
-menu bar or side bars) and writes build/<game>/capture/<variant>/<song>.mp4.
+menu bar or side bars) and writes build/<game>/capture/<variant>/<song>.mkv: a master, lossless from
+the emulator on (H.264 RGB at QP 0, 60 fps, and FLAC). It's a source to transcode from, not a file for
+browsers; whoever publishes a song makes the lossy formats straight from it.
+
+Each song's sound is then checked for dropouts against the DOC render of its MOD (capturecheck). One
+that fails is written as <song>.bad.mkv instead, and the run exits with an error.
 """
 
 from __future__ import annotations
@@ -31,11 +36,20 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import bram, docrender, games, gs2client
+from . import bram, capturecheck, docrender, games, gs2client
 from .gs2config import Disk, _read_hex, write_config
 
 TOOLS = ("cage", "wf-recorder", "ffmpeg", "ffprobe")
 RATE, FRAME_BYTES = 44100, 4          # SDL disk audio as GSSquared opens it: s16le stereo
+# Frames a block of the disk driver. It waits whole milliseconds between blocks (rounded down), so
+# SDL's default 1024 (23.22 ms, waits 23) takes sound about 0.6% too fast: more than the 0.5%
+# GSSquared can make up, so its queue ran dry every 15 s and it put in 50 ms of silence. 886 frames
+# are 20.09 ms: the 20 ms wait plus what a wait overruns by.
+BLOCK_FRAMES = 886
+FPS = 60
+# Lossless RGB, as the compositor has it: no 4:2:0, and no YUV matrix or range to get wrong
+# (wf-recorder's own YUV was limited-range BT.601 marked full range).
+LOSSLESS = {"preset": "ultrafast", "qp": "0"}
 # SDL scancodes (gs2-mcp tap_key)
 RETURN, ESC, DOWN, UP = 40, 41, 81, 82
 BOOT_TIMEOUT_S = 120
@@ -141,6 +155,7 @@ def record(plan: dict, takes: list[Take]) -> None:
     sound.unlink(missing_ok=True)
     for k, v in (("SDL_AUDIO_DRIVER", "disk"), ("SDL_AUDIO_DISK_OUTPUT_FILE", str(sound)),   # SDL3
                  ("SDL_AUDIODRIVER", "disk"), ("SDL_DISKAUDIOFILE", str(sound)),              # SDL2
+                 ("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", str(BLOCK_FRAMES)),
                  ("SDL_VIDEO_DRIVER", "wayland")):
         os.environ[k] = v
 
@@ -160,7 +175,8 @@ def record(plan: dict, takes: list[Take]) -> None:
         for s in plan["songs"]:
             video = out / f"{s['song']}.video.mkv"
             sp.select(f"{s['song']}.NTP")
-            rec = subprocess.Popen(["wf-recorder", "-y", "-c", "libx264", "-p", "preset=ultrafast", "-p", "crf=12",
+            rec = subprocess.Popen(["wf-recorder", "-y", "-c", "libx264rgb", "-x", "bgr0",
+                                    *(a for k, v in LOSSLESS.items() for a in ("-p", f"{k}={v}")),
                                     "-f", str(video)],
                                    stdout=subprocess.DEVNULL, stderr=open(out / f"{s['song']}.wf-recorder.log", "w"))
             time.sleep(1.5)                 # wf-recorder's first frames
@@ -202,30 +218,54 @@ def scene_change(video: Path, after: float = 0.5, within: float = 6.0) -> float:
     return max(scored)[1]
 
 
+def border_box(a) -> tuple[int, int, int, int]:
+    """(w, h, x, y) of the IIgs display in an RGB frame (h, w, 3): the box of its border colour,
+    read at the left edge of the middle row (cage's background and GSSquared's menu bar are greys).
+    Edge rows and columns the border doesn't fill are left out: GSSquared's last three rows stop
+    60 pixels short, which showed as a dark sliver in the corner. Sizes are even (4:2:0)."""
+    import numpy as np
+    a = a.astype(int)
+    row = a[a.shape[0] // 2]
+    grey = np.abs(row - row.mean(1, keepdims=True)).max(1) < 12
+    if grey.all():
+        raise ValueError("no IIgs display found")
+    m = np.abs(a - row[int(np.argmax(~grey)) + 8]).max(2) < 24      # 8 in: past the blended edge
+    cols = m.sum(0)
+    xs = np.flatnonzero(cols > 0.95 * cols.max())
+    x0, x1 = int(xs[0]), int(xs[-1])
+    ys = np.flatnonzero(m[:, x0:x1 + 1].mean(1) > 0.99)
+    y0, y1 = int(ys[0]), int(ys[-1])
+    w, h = x1 - x0 + 1, y1 - y0 + 1
+    return w - w % 2, h - h % 2, x0, y0
+
+
 def display_box(video: Path, at: float) -> tuple[int, int, int, int]:
-    """(w, h, x, y) of the IIgs display in the frame at `at` s: the box of its border colour, read
-    at the left edge of the middle row (cage's background and GSSquared's menu bar are greys)."""
+    """border_box of the frame at `at` s."""
     import numpy as np
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                             "-of", "json", str(video)], capture_output=True, text=True, check=True)
     st = json.loads(probe.stdout)["streams"][0]
-    w, h = st["width"], st["height"]
     frame = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", str(video), "-frames:v", "1",
                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
-    a = np.frombuffer(frame, np.uint8).reshape(h, w, 3).astype(int)
-    row = a[h // 2]
-    grey = np.abs(row - row.mean(1, keepdims=True)).max(1) < 12
-    if grey.all():
-        raise RuntimeError(f"{video}: no IIgs display found at {at:.2f} s")
-    border = row[int(np.argmax(~grey))]
-    ys, xs = np.nonzero(np.abs(a - border).max(2) < 24)
-    x, y = int(xs.min()), int(ys.min())
-    bw, bh = int(xs.max()) - x + 1, int(ys.max()) - y + 1
-    return bw - bw % 2, bh - bh % 2, x, y
+    try:
+        return border_box(np.frombuffer(frame, np.uint8).reshape(st["height"], st["width"], 3))
+    except ValueError as e:
+        raise RuntimeError(f"{video}: {e} at {at:.2f} s") from None
+
+
+def check_sound(take: Take, sound: Path, mod: Path, tables) -> list[str]:
+    """The take's dropouts (capturecheck.dropouts), from the sound as the emulator wrote it."""
+    import numpy as np
+    pcm = np.fromfile(sound, "<i2", count=2 * int((take.a_end - take.a_start) * RATE),
+                      offset=FRAME_BYTES * int(take.a_start * RATE)).reshape(-1, 2)
+    ref, _ = docrender.render_wav(docrender.read_mod(mod.read_bytes()), tables,
+                                  docrender.volume_gains(None), RATE, 0.1)
+    return capturecheck.dropouts(pcm, ref)
 
 
 def finish(take: Take, sound: Path, out: Path) -> Path:
-    """The take's picture and sound lined up, trimmed, cropped, faded if it loops: <song>.mp4."""
+    """The take's picture and sound lined up, trimmed, cropped, faded if it loops: the
+    lossless master <song>.mkv."""
     video = Path(take.video)
     v_leave = scene_change(video)
     v_start = v_leave - (take.a_leave - take.a_start)
@@ -233,20 +273,20 @@ def finish(take: Take, sound: Path, out: Path) -> Path:
         raise RuntimeError(f"{video}: starts {-v_start:.2f} s too late to line up")
     w, h, x, y = display_box(video, v_leave + 1.5)
     dur = take.a_end - take.a_start
-    vf, af = f"crop={w}:{h}:{x}:{y}", "anull"
+    # a constant frame rate: the capture has a frame only when the picture changes, on a 1 ms clock
+    vf, af = f"crop={w}:{h}:{x}:{y},fps={FPS}", "anull"
     if take.loops:
         vf += f",fade=t=out:st={dur - FADE_S:.3f}:d={FADE_S}"
         af = f"afade=t=out:st={dur - FADE_S:.3f}:d={FADE_S}"
-    mp4 = out / f"{take.song}.mp4"
+    master = out / f"{take.song}.mkv"
     subprocess.run(["ffmpeg", "-v", "error", "-y",
                     "-ss", f"{v_start:.3f}", "-t", f"{dur:.3f}", "-i", str(video),
                     "-f", "s16le", "-ar", str(RATE), "-ac", "2",
                     "-ss", f"{take.a_start:.4f}", "-t", f"{dur:.3f}", "-i", str(sound),
                     "-map", "0:v", "-map", "1:a", "-vf", vf, "-af", af,
-                    "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart",
-                    "-metadata", f"title={take.title or take.song}", str(mp4)], check=True)
-    return mp4
+                    "-c:v", "libx264rgb", "-preset", "medium", "-qp", "0", "-c:a", "flac",
+                    "-metadata", f"title={take.title or take.song}", str(master)], check=True)
+    return master
 
 
 def plan_songs(game: games.GameInfo, variant: str, only: list[str]) -> list[dict]:
@@ -274,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tail", type=float, default=4.0, help="seconds of a looping song's next pass, faded")
     ap.add_argument("--mcp", type=Path, default=Path("vendor/bin/gs2-mcp"))
     ap.add_argument("--gs2", type=Path, default=Path(gs2client.DEFAULT_GS2))
+    ap.add_argument("--make-tables", type=Path, default=Path("vendor/ntp/src/make_tables.php"))
     ap.add_argument("--keep-raw", action="store_true", help="keep the raw video and sound")
     ap.add_argument("--inner", type=Path, help=argparse.SUPPRESS)      # inside cage: the plan
     args = ap.parse_args(argv)
@@ -348,17 +389,29 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"emu-record: the run inside cage gave no result (see {out / 'cage.log'})")
     result = json.loads(result_path.read_text())
     os.nice(int(os.environ.get("MIGS_NICE", "10")))      # the encodes: a build step (CLAUDE.md)
+    tables, failed = docrender.period_tables(args.make_tables), []
     for t in result["takes"]:
         take = Take(**t)
-        mp4 = finish(take, sound, out)
+        master = finish(take, sound, out)
+        mod = game.build_dir / "ntp" / args.variant / f"{take.song}.mod"
+        bad = check_sound(take, sound, mod, tables)
+        bad_master = out / f"{take.song}.bad.mkv"
+        bad_master.unlink(missing_ok=True)
+        if bad:
+            failed.append(take.song)
+            master = master.rename(bad_master)
         if not args.keep_raw:
             Path(take.video).unlink()
             (out / f"{take.song}.wf-recorder.log").unlink(missing_ok=True)
-        print(f"{mp4} ({take.a_end - take.a_start:.1f} s)")
+        print(f"{master} ({take.a_end - take.a_start:.1f} s): "
+              + ("DROPOUTS: " + "; ".join(bad) if bad else "no dropouts"))
     if not result["ok"]:
         raise SystemExit(f"emu-record: {result['error']} (see {out / 'cage.log'}; the songs before it are done)")
     if not args.keep_raw:
         sound.unlink()
+    if failed:
+        raise SystemExit(f"emu-record: dropouts in {', '.join(failed)} (kept as .bad.mkv): record again, "
+                         "with less running on this machine")
     return 0
 
 
