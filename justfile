@@ -82,9 +82,9 @@ sf2      := vendor / "soundfonts/GeneralUser-GS.sf2"
 # Pinned versions / checksums (sha256). Each `*_ver` is the release tag, `*_sha` the file's sha256
 # hash that `fresh get` checks after downloading; the `if ... else if` chains pick the right file
 # for the platform (`""` means there is no build for it).
-mcp_ver       := "v0.1.5"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
+mcp_ver       := "v0.1.9"   # jawaidbazyar2/gssquared-mcp (hashes from its release SHA256SUMS)
 mcp_asset     := if platform == "linux-x86_64" { "linux-amd64" } else if platform == "linux-aarch64" { "linux-arm64" } else if platform == "macos-x86_64" { "darwin-amd64" } else if platform == "macos-aarch64" { "darwin-arm64" } else { "" }
-mcp_sha       := if mcp_asset == "linux-amd64" { "816f70a62e48896b93dcc69074cb061c4bb2f1ad01d1e244996517e98f33911b" } else if mcp_asset == "linux-arm64" { "3c9602d5ada0a228b02b2b83d0b7029400a42595a1a25372c97c75759d5f4639" } else if mcp_asset == "darwin-amd64" { "9725e57ff473c3590e14778cbbd629051dda66202b5b246da748fd7ce7e2cae3" } else { "a704a5047190016dc7bd84b09849a27e58f83656e9a5896ea2a0e37b83fa64f4" }
+mcp_sha       := if mcp_asset == "linux-amd64" { "59e9bb0b85b6ba3c1a151552fe0c07a3694537791dd358a5f73338d6d2e9f04c" } else if mcp_asset == "linux-arm64" { "6afb8b1442642db778c969cbccf94be73d2201beeaf6769455559d138609bb46" } else if mcp_asset == "darwin-amd64" { "1604a229bdd24645655bcf620195826b0092bdb799b1412ef416d3ff9baf3f2f" } else { "f2df7bec14876b9bf08e57a9b30df4ed67d94458ba0c443259476cb59f9d8e0c" }
 gs2_ver       := "v1.2.0"   # jawaidbazyar2/gssquared
 gs2_sha       := "bb7f6c039d897f331375129c4facba17712c6df764643c90619f7f4fddf8b695"   # AppImage
 gs2_appimage  := "gssquared-1.2.2194-Linux.AppImage"

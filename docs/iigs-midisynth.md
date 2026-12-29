@@ -889,7 +889,7 @@ The user, 2026-11-29: "the pan flute "whoosh"es in 160 often get cut off in a wa
 
 ## Measured: the DOC volume MIDI Synth writes (2026-11-21)
 `just midisynth-voltest` (`src/migs/midisynth_voltest.py`) boots `MI.MSVOL.PO` in GSSquared v1.1.0 and reads the Ensoniq state blob through gs2-mcp `state_get`. Every figure is the median DOC volume register at 7.159 MHz, for a wavelist volume (`vol`), a velocity, an envelope gain and a CC7.
-- **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22.
+- **Ensoniq's device id is 21 in GSSquared v1.1.0, not 22.** v1.1.0 renumbered the devices (commit 76e0dd2 removed `DEVICE_ID_IIE_MEMORY`). GSSquared's Docs and gs2-mcp v0.1.5 still say 22; the source says 21 (`src/Device_ID.hpp`, `soundglu.cpp:591`). `src/migs/gs2client.py` now tries 21, then 22. Since gs2-mcp v0.1.9 (our pin since 2026-12-28) tools take names (`state_get` `device_name="ENSONIQ"`, `tap_key` `key="RETURN"`); it still accepts the numeric `device_id` and `scancode` our tools send, reading both 21 and 22 as the Ensoniq (its `internal/mcpserver/legacy.go`).
 - **Wavelist volume** (velocity 127, CC7 127, gain 0). The register has a floor of 16.
 
   | vol | 0 | 8 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 120 | 127 |
