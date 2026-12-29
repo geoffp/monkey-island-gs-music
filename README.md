@@ -1,6 +1,6 @@
 # Monkey Island 1 MT-32 → Apple IIGS
 
-This project ports the Roland MT-32 soundtrack of *The Secret of Monkey Island* (LucasArts, 1990/91) to the Apple IIGS as **NinjaTrackerPlus** songs: the MT-32's own sounds, sampled through Munt, played by the Ensoniq DOC. MIDI Synth sequences (System 6.0 / synthLAB) are an experimental aside. The tools are being readied for other SCUMM games' MT-32 soundtracks too: each game has its own settings and output folder (see **Games** below); Monkey Island 1 is the only one so far.
+This project ports the Roland MT-32 soundtrack of *The Secret of Monkey Island* (LucasArts, 1990/91) to the Apple IIGS as **NinjaTrackerPlus** songs: the MT-32's own sounds, sampled through Munt, played by the Ensoniq DOC. MIDI Synth sequences (System 6.0 / synthLAB) are an experimental aside. The tools also build *Monkey Island 2* and *Indiana Jones and the Fate of Atlantis*: each game has its own settings and output folder (see **Games** below), and Monkey Island 1 is the default. Every task is a `just` recipe, listed under **Commands**.
 
 **This repository contains no game data, music or ROMs.** You need your own copy of the game (DOS VGA floppy release) and, to sample the MT-32, your own MT-32 control and PCM ROMs. The tools read them from `original files/` and write everything derived from them to `build/`, which is never committed. *The Secret of Monkey Island* is © LucasArts / Disney; MT-32 is a trademark of Roland Corporation; Apple IIGS and GS/OS are trademarks of Apple Inc. This is an unofficial fan project, not affiliated with or endorsed by any of them.
 
@@ -68,13 +68,17 @@ NinjaTrackerPlus plays a ProTracker-style pattern grid. Each track is a column o
   - A track that is still sounding is also silenced on the row before a delayed note.
 
 ## Games
-Each game has an id (ScummVM's), its settings in `config/games/<id>/` and its output in `build/<id>/`. Recipes build `monkey` unless you pick another: `just game=<id> ntp`, or set `MIGS_GAME=<id>`. How it works, adding a game, and what a second game may still need: `docs/games/README.md`.
+Each game has an id (ScummVM's), its settings in `config/games/<id>/` and its output in `build/<id>/`. Recipes build `monkey` unless you pick another: `just game=<id> ntp`, or set `MIGS_GAME=<id>`. How it works and how to add a game: `docs/games/README.md`.
 
 | id | game | notes |
 |---|---|---|
 | `monkey` | The Secret of Monkey Island (DOS VGA floppy) | `docs/games/monkey.md` |
+| `monkey2` | Monkey Island 2: LeChuck's Revenge (DOS floppy) | `docs/games/monkey2.md` |
+| `atlantis` | Indiana Jones and the Fate of Atlantis (DOS CD) | `docs/games/atlantis.md` |
 
 ## Required game files
+This section covers Monkey Island 1. For another game, the folder name (`data`) and md5s are in its `config/games/<id>/game.toml`.
+
 Use the **DOS VGA floppy** release of Monkey Island 1. The CD-ROM release won't work, because its music is CD audio. Put its files in `original files/The Secret of Monkey Island (Floppy DOS VGA)/`. The tools only read them, and they are not stored in git.
 
 | file | md5 |
@@ -98,7 +102,7 @@ config/            hand-maintained settings
     mt32sounds.toml    how to sample the MT-32 sounds the songs play (NTP and the MIDI Synth bank)
     midisynth.toml     MIDI Synth export profiles: channel -> bank slot / drum keys
     disk/README.TXT    template for the NTP disk's README (song count and names filled in by `just disk`)
-    song_names.toml    names for sound ids (optional; not present yet)
+    song_names.toml    song titles by sound id (optional)
   emu/default-bram.hex  battery-RAM seed for the emulator configs
 original files/    YOUR copies of the game and MT-32 ROMs; not distributable, not in git (see its README.md)
 ref/scummvm/       ScummVM source (git submodule, reference only)
@@ -108,18 +112,19 @@ build/             everything generated, not in git (`just clean`, `just clean-a
   extracted/midi/{mt32,gm}/  extracted MIDI (faithful / General MIDI)
   extracted/patches/         per-song channel -> instrument notes
   extracted/wav/{mt32,gm}/   Munt / FluidSynth renders of the songs
-  seq/{stock,mt32,tune}/     MIDI Synth sequences, banks and wave files
-  ntp/<variant>/             MODs, .NTP files, desktop previews (wav/), build logs, DOC RAM map (docram.html)
-  disks/                     hard-disk images (MI.NTP.PO; experimental MI.SYNTHLAB.PO) and the GSSquared machine
+  seq/<profile>/             MIDI Synth sequences, banks and wave files (stock, shared-bank, hybrid-real, ...)
+  ntp/<variant>/             MODs, .NTP files, previews (wav/, wav-desktop/), build logs, DOC RAM map (docram.html)
+  disks/                     hard-disk images (MI.NTP.PO, MI.TEST.PO; experimental MI.MS.PO, MI.SYNTHLAB.PO) and the GSSquared machine
                              configs (*.gs2) that boot them
   dist/                      each disk as <VOLUME>.zip (the image) and <VOLUME>.SHK (ShrinkIt archive of its files)
+  capture/<variant>/         songs recorded from the emulator (`just emu-record`)
   looplab/                   loop-lab report, A/B WAVs and plots
  cache/mt32samples/          Munt sample renders, shared by every game (kept by `just clean`)
 ```
 
 ## What may be distributed
 - **Tracked files** (code, docs, configs): this repository.
-- **`vendor/`:** third-party tools and files, fetched by `just setup` from their own sources; we don't redistribute them. That includes the Apple IIGS System 6.0.4 disk images (an unofficial community release of Apple's GS/OS, from the [Asimov archive](https://www.apple.asimov.net/images/gs/os/gsos/Apple_IIGS_System_6.0.4/)), used only by the experimental synthLAB disk.
+- **`vendor/`:** third-party tools and files, fetched by `just setup` from their own sources; we don't redistribute them. That includes the Apple IIGS System 6.0.4 disk images (an unofficial community release of Apple's GS/OS, from the [Asimov archive](https://www.apple.asimov.net/images/gs/os/gsos/Apple_IIGS_System_6.0.4/)), used only by the experimental MIDI Synth and synthLAB disks.
 - **`original files/` and `build/`: never commit or share them.** The first holds the copyrighted game and ROMs. The second holds what's derived from them: the extracted soundtrack, renders, NTP songs and sequences, and disk images with the songs on them.
 
 
@@ -131,18 +136,20 @@ sudo dnf install just uv git curl unzip cmake gcc-c++ pkgconf glib2-devel fluids
 Then:
 ```sh
 just setup    # checks tools, fetches the ScummVM submodule, builds the Python env, fetches and builds everything in vendor/
-just          # list all recipes
 just emu      # build the NTP songs and boot straight into SenseiPlay in GSSquared
-              # (at 7.159 MHz; `just emu 2.8mhz` for stock, `just emu ludicrous` for unlimited)
-just emu-synthlab  # experimental aside: System 6 + synthLAB + the MIDI Synth sequences
 ```
+`just emu-record` also needs `cage` and `wf-recorder` (Linux with Wayland only); without them it says so and skips.
+
 `just setup` fetches into the gitignored `vendor/`. Every download is pinned to a sha256, and the unversioned ones fall back to an identical Internet Archive copy:
 - GSSquared (IIgs emulator)
 - gs2-mcp (its MCP server)
 - CiderPress II CLI (disk images and ShrinkIt archives)
 - Munt (MT-32 emulator, built from source)
 - the GeneralUser GS soundfont
+- Merlin32 (65816 assembler, built from source)
 - synthfile 1.5 source
+- Apple IIGS System 6.0.4 disk images
+- reference documents (MIDI Synth, synthLAB, the Ensoniq DOC)
 - NinjaTrackerPlus player/converter sources, demo disk, and the SenseiPlay player disk
 
 ### Platforms
@@ -160,6 +167,95 @@ These go in `original files/`, which is gitignored and never committed:
 - `The Secret of Monkey Island (Floppy DOS VGA)/`: the game data (see above; a game's folder is `data` in its `game.toml`).
 - `mt-32 roms/`: MT-32 control and PCM ROMs, needed only for MT-32 rendering with Munt. MT-32 v1.07 matches the period hardware; CM-32L also works. Tested with control ROM sha1 `7b8c2a5d…` (Munt: "MT-32 Control BlueRidge", a modified control ROM) and PCM sha1 `f6b1eebc…` (standard MT-32 PCM).
 
+## Commands
+Run `just` to list every recipe. A recipe builds whatever it depends on first and skips steps whose inputs haven't changed, so `just emu` alone takes you from game files to a running emulator.
+
+**Arguments** are positional: `just emu 2.8mhz`, `just emu-record "" inst-shared`. Quote a list: `just testdisk "154 152"`. In the tables, `[brackets]` mark optional arguments. The common ones:
+- `variants`: NTP build variants, default all of the game's (`ntp_variants` in its `game.toml`; `inst-per-song inst-shared` for Monkey Island 1).
+- `speed`: `1.024mhz`, `2.8mhz` (a stock IIGS), `7.159mhz` (the default), `14.3mhz` or `ludicrous` (unlimited).
+- `songs`: sound ids, such as `"150 154"`.
+
+**Settings** for any recipe:
+
+| setting | effect |
+|---|---|
+| `just game=<id> <recipe>` or `MIGS_GAME=<id>` | Build another game (default `monkey`). |
+| `MIGS_NICE=0` | Build at full priority. By default builds run at nice 10, so audio and the emulator keep up. |
+| `MIGS_SLOTS=<n>` | How many heavy build steps run at once (default: from your CPUs and RAM). |
+| `MIGS_GS2=<path>` | Use another GSSquared binary instead of the fetched release. |
+
+### Setup and tools
+| command | what it does |
+|---|---|
+| `just setup` | Everything a fresh clone needs: `doctor`, `submodules`, `sync`, `fetch` and `stock-banks`. |
+| `just doctor` | Check the host tools and print the install command for what's missing. |
+| `just submodules` | Fetch the ScummVM reference source. |
+| `just sync` | Build the Python environment from `uv.lock`. |
+| `just fetch` | Fetch or build everything in `vendor/`. Its parts can be run alone: `fetch-gssquared`, `fetch-mcp`, `fetch-cp2`, `fetch-soundfont`, `fetch-munt`, `fetch-merlin32`, `fetch-synthfile`, `fetch-docs`, `fetch-ntp`, `fetch-system6`. |
+| `just stock-banks` | Extract the stock synthLAB banks from System 6.0.4's synthLAB disk. |
+| `just mcp` | Run gs2-mcp, the emulator's MCP server, over stdio. `.mcp.json` starts it; you don't need to. |
+
+### Extract and listen to the originals
+| command | what it does |
+|---|---|
+| `just extract` | Extract the soundtrack to MT-32 and General MIDI files, with patch notes per song. |
+| `just render` | Render every extracted song to WAV, through both Munt and FluidSynth. |
+| `just mt32-wav <mid> <wav>` | Render one MT-32 MIDI file with Munt (needs your ROMs). |
+| `just gm-wav <mid> <wav>` | Render one General MIDI file with FluidSynth. |
+
+### NinjaTrackerPlus songs
+| command | what it does |
+|---|---|
+| `just ntpmod [variants]` | Build the MODs and their WAV previews. |
+| `just ntpmod-force [variants]` | The same, even if nothing changed. |
+| `just ntp [variants]` | `ntpmod`, then convert the MODs to `.NTP` and draw each variant's DOC RAM map (`docram.html`). |
+| `just disk` | `ntp`, then build the disk image `<PREFIX>.NTP.PO`, with a folder per variant, and its archives in `dist/`. |
+| `just testdisk <songs> [variants]` | A quick disk with only those songs, `<PREFIX>.TEST.PO`, to check a change without a full build. |
+
+### On the emulated IIGS
+| command | what it does |
+|---|---|
+| `just emu [speed]` | Build the NTP disk and boot it into SenseiPlay in GSSquared. |
+| `just emu-test [speed]` | Boot the disk `just testdisk` made. |
+| `just emu-record [songs] [variant] [speed]` | Record songs as SenseiPlay plays them, one MP4 each, in `build/<game>/capture/<variant>/`. Runs headless. Default: every song of `inst-per-song`. |
+| `just docscope [seconds]` | Boot the NTP disk and log the DOC's oscillators to `disks/docscope.jsonl` while you play something (default 240 s). |
+
+### Research and measurement
+| command | what it does |
+|---|---|
+| `just looplab [mode]` | Compare ways to find attacks and build loops on the MT-32 samples: report, A/B WAVs and plots in `build/<game>/looplab/` (`docs/sample-construction.md`). |
+| `just docsweep` | Build a disk that steps a tone through every volume, to measure a real DOC from a line-out recording (`docs/es5503.md`). |
+| `just emu-docsweep [speed]` | Boot that disk in GSSquared. |
+| `just doc-curve` | Rewrite `config/doc-volume.toml` from the recording in `measurements/docsweep/`. Run it by hand after a new measurement; it changes a tracked file that every NTP build reads. |
+
+### MIDI Synth (experimental aside)
+| command | what it does |
+|---|---|
+| `just seq` | Convert the MIDI files to MIDI Synth sequences for the `stock` and `shared-bank` profiles. |
+| `just mt32bank` | Sample the MT-32 into the game's shared bank. |
+| `just msbanks` | Build the banks and sequences of the per-song profiles. |
+| `just msplay` | Assemble MSPLAY, our MIDI Synth player. |
+| `just msdisk` | Build a minimal System 6 disk that boots into MSPLAY, `<PREFIX>.MS.PO`, with a folder per profile. |
+| `just emu-ms [speed]` | Build that disk and boot it in GSSquared. |
+| `just synthlab-disk` | Build the System 6 + synthLAB disk, `<PREFIX>.SYNTHLAB.PO`, with the sequences and any NTP songs already built. |
+| `just emu-synthlab [speed]` | Build that disk and boot it in GSSquared. |
+| `just midisynth-voices` | Estimate how many voices each sequence needs. |
+| `just midisynth-stealcheck <songs> [profiles]` | Play songs in GSSquared and report the voices MIDI Synth steals (after `just msbanks`; default profile `hybrid-real`). |
+| `just midisynth-drum-audition` | Build sequences that audition the stock bank's drum kits. |
+| `just midisynth-tunetest` | Build the tuning experiment for the synthLAB disk. |
+| `just midisynth-voltest` | Experiment: how MIDI Synth sets the DOC's volume. |
+| `just midisynth-osctest` | Experiment: when each oscillator setting runs a voice's two oscillators. |
+| `just midisynth-keytest [profile] [song]` | Experiment: low keys and key ranges, from a song's bank (default `hybrid-real`, `160`). |
+
+### Check and clean up
+| command | what it does |
+|---|---|
+| `just test [pytest arguments]` | Run the unit tests, e.g. `just test -k slotpool`. |
+| `just smoke` | Check that the fetched tools run. Needs no game data. |
+| `just selftest [recipe]` | Clone the last commit into `build/selftest/`, set it up, test it and build `disk` (or another recipe) twice. The second run must rewrite nothing. |
+| `just clean` | Delete `build/` except the slow Munt render cache. This includes your `emu-record` captures. |
+| `just clean-all` | Delete all of `build/`, cache included. |
+
 ## Listening tests
 1. **MT-32**: `just mt32-wav <mid> <wav>` renders with [Munt](https://github.com/munt/munt)'s `mt32emu-smf2wav`. Needs your ROMs. Plays `build/<game>/extracted/midi/mt32/`.
 2. **General MIDI**: `just gm-wav <mid> <wav>` renders with FluidSynth and the [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS) soundfont. Plays `build/<game>/extracted/midi/gm/`.
@@ -168,25 +264,24 @@ These go in `original files/`, which is gitignored and never committed:
    - `build/<game>/ntp/inst-shared/`: one set for every song, like a resident instrument bank;
    Short loops are built as E′+ (`loop_construction` in the game's `ntp.toml`; `"averaged"` gives the original loops). Trial variants of a mode can be built side by side (`[modes.<name>]` with a `base`, added to `ntp_modes`).
 
-   It renders previews of each to `<mode>/wav/` (ffmpeg/libopenmpt). `just ntpmod inst-per-song` builds just one.
+   It renders previews of each to `<mode>/wav/`, as the DOC plays them. If ffmpeg has libopenmpt, smoother ones, as a desktop MOD player sounds, go to `<mode>/wav-desktop/`. `just ntpmod inst-per-song` builds just one.
    A mode whose inputs (code, the game's config, MIDI, converter, justfile) haven't changed since its last successful build is skipped, and so are the `.NTP` conversion and the disk image; `just ntpmod-force` (or `just clean`) rebuilds anyway.
-   `just looplab` measures attack/loop construction methods on the MT-32 samples (`build/<game>/looplab/report.md`, A/B WAVs, plots; see `docs/sample-construction.md`).
 4. **NinjaTrackerPlus, IIGS**: `just emu` converts the MODs to `.NTP`, builds the disk (`just disk`) and boots straight into SenseiPlay. Open `songs`, then `INST.PER.SONG` or `INST.SHARED`, and press Return on a song.
-5. **Experimental aside, MIDI Synth on the IIGS**: `just emu-synthlab` boots the synthLAB disk; open `MI.SYNTHLAB/synthLAB/synthLAB`, then a sequence from the `Stock` or `MT32` folder. It also has SenseiPlay and the NTP songs in `/SenseiPlay/MI` (launch `sensei.system`).
+5. **Experimental aside, MIDI Synth on the IIGS**: `just emu-synthlab` boots the synthLAB disk; open `MI.SYNTHLAB/synthLAB/synthLAB`, then a sequence from the `Stock`, `Shared.Bank` or `Hybrid.Real` folder. `just emu-ms` is quicker: it boots straight into our own player, MSPLAY. It also has SenseiPlay and the NTP songs in `/SenseiPlay/MI` (launch `sensei.system`).
 
 ## Status
 - [x] Repo setup, ScummVM reference submodule
 - [x] Located the MT-32 music: 19 sounds (150–168), 16 distinct, in room 94
 - [ ] Docs: SCUMM v4 resources, `RO` format, MT-32, MIDI Synth formats
 - [x] Extract `RO` → SMF (MT-32 + GM) + patch notes (`just extract`, `just render`)
-- [ ] Name the 16 tracks (`config/games/monkey/song_names.toml`)
+- [x] Name the 16 tracks (`config/games/monkey/song_names.toml`; 164 and 168 still to be confirmed by ear)
 - [x] Experimental aside: SMF → MIDI Synth sequence converter (`just seq`), synthLAB disk (`just synthlab-disk`)
-- [ ] Experimental aside: play in synthLAB (`just emu-synthlab`, open `/synthLAB/MT32/MI160.SEQ`)
-- [x] Custom MT-32-sampled bank MI1 (`just mt32bank`), `mt32` export profile (first build, needs listening)
+- [ ] Experimental aside: play in synthLAB (`just emu-synthlab`, open `/synthLAB/Shared.Bank/MI160.SEQ`)
+- [x] Custom MT-32-sampled bank MI1 (`just mt32bank`), `shared-bank` export profile
 - [x] MT-32 → ProTracker MOD → NinjaTrackerPlus pipeline (`just ntpmod`, `just ntp`): first build plays; known problems in `docs/ninjatrackerplus.md`
 - [ ] Measure MIDI Synth CPU cost vs. tracker players (SoundSmith/NinjaTracker)
 - [ ] Test on a IIGS emulator with synthLAB
-- [x] Per-game settings and output folders (`config/games/<id>/`, `build/<id>/`), ready for a second game
+- [x] Per-game settings and output folders (`config/games/<id>/`, `build/<id>/`), with Monkey Island 2 and Fate of Atlantis added
 
 ## License
 Our source code (`src/`, `tests/`, `justfile`, docs, configs) is licensed under the **GNU General Public License v3.0 or later**; see `LICENSE`.
